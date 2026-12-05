@@ -68,40 +68,129 @@
  
  #define DECAL								\
     dest[RCOMP] = ((CHAN_MAX - sample[ACOMP]) * span->red +		\
-@@ -588,0 +621,22 @@
-+/* A completely hidden span cannot affect color or depth. Alpha testing and
-+ * scissoring can only reject more pixels. Stencil must still see Z failures.
-+ * The unsigned progression matches the deep-Z path in s_span.c. */
-+static INLINE GLboolean
-+hidden_depth_span(GLcontext *ctx, const SWspan *span)
+@@ -588,0 +621,28 @@
++/* Return the depth row when early-Z rejection is safe. A hidden pixel or
++ * span cannot affect color or depth; alpha test and scissor only reject more
++ * pixels, while stencil still needs Z failures. */
++static INLINE const GLuint *
++early_depth_row(GLcontext *ctx, const SWspan *span)
 +{
 +   const struct gl_framebuffer *fb = ctx->DrawBuffer;
 +   struct gl_renderbuffer *rb = fb->_DepthBuffer;
 +   if (!ctx->Depth.Test || ctx->Depth.Func != GL_LEQUAL || ctx->Stencil.Enabled ||
 +       !rb || rb->DataType != GL_UNSIGNED_INT || fb->Visual.depthBits <= 16 ||
 +       !(span->interpMask & SPAN_Z) || (span->arrayMask & (SPAN_Z | SPAN_XY)) ||
-+       span->end < 8 || (GLuint)span->y >= rb->Height ||
++       (GLuint)span->y >= rb->Height ||
 +       (GLuint)span->x >= rb->Width || span->end > rb->Width - (GLuint)span->x)
-+      return GL_FALSE;
-+   const GLuint *depth = rb->GetPointer(ctx, rb, span->x, span->y);
-+   if (!depth) return GL_FALSE;
++      return NULL;
++   return (const GLuint *)rb->GetPointer(ctx, rb, span->x, span->y);
++}
++
++static INLINE GLboolean
++hidden_depth_span(const GLuint *depth, const SWspan *span)
++{
++   if (!depth || span->end < 4) return GL_FALSE;
 +   GLuint z = span->z;
-+   for (GLuint i = 0; i < span->end; ++i, z += (GLuint)span->zStep)
++   const GLuint zStep = (GLuint)span->zStep;
++   for (GLuint i = 0; i < span->end; ++i, z += zStep)
 +      if (z <= depth[i]) return GL_FALSE;
 +   return GL_TRUE;
 +}
 +
-@@ -592,0 +647 @@
-+   if (hidden_depth_span(ctx, span)) return;
-@@ -623,4 +678,3 @@
+@@ -592,0 +653,2 @@
++   const GLuint *early_z = early_depth_row(ctx, span);
++   if (hidden_depth_span(early_z, span)) return;
+@@ -621,35 +684,54 @@
+-#define SPAN_LINEAR(DO_TEX,COMP)					\
+-	for (i = 0; i < span->end; i++) {				\
 -           GLdouble invQ = tex_coord[2] ?				\
 -                                 (1.0 / tex_coord[2]) : 1.0;            \
 -           const GLfloat s_tmp = (GLfloat) (tex_coord[0] * invQ);	\
 -           const GLfloat t_tmp = (GLfloat) (tex_coord[1] * invQ);	\
-+           const GLfloat divisor = tex_coord[2] ? tex_coord[2] : 1.0F;  \
-+           const GLfloat s_tmp = tex_coord[0] / divisor;                \
-+           const GLfloat t_tmp = tex_coord[1] / divisor;                \
-@@ -745 +799,15 @@
+-           const GLfixed s_fix = FloatToFixed(s_tmp) - FIXED_HALF;	\
+-           const GLfixed t_fix = FloatToFixed(t_tmp) - FIXED_HALF;      \
+-           const GLint s = FixedToInt(FixedFloor(s_fix)) & info->smask;	\
+-           const GLint t = FixedToInt(FixedFloor(t_fix)) & info->tmask;	\
+-           const GLfixed sf = s_fix & FIXED_FRAC_MASK;			\
+-           const GLfixed tf = t_fix & FIXED_FRAC_MASK;			\
+-           const GLint pos = (t << info->twidth_log2) + s;		\
+-           const GLchan *tex00 = info->texture + COMP * pos;		\
+-           const GLchan *tex10 = tex00 + info->tbytesline;		\
+-           const GLchan *tex01 = tex00 + COMP;				\
+-           const GLchan *tex11 = tex10 + COMP;				\
+-           if (t == info->tmask) {					\
+-              tex10 -= info->tsize;					\
+-              tex11 -= info->tsize;					\
+-           }								\
+-           if (s == info->smask) {					\
+-              tex01 -= info->tbytesline;				\
+-              tex11 -= info->tbytesline;				\
+-           }								\
+-           DO_TEX;							\
+-           span->red   += span->redStep;				\
+-	   span->green += span->greenStep;				\
+-           span->blue  += span->blueStep;				\
+-	   span->alpha += span->alphaStep;				\
+-	   tex_coord[0] += tex_step[0];					\
+-	   tex_coord[1] += tex_step[1];					\
+-	   tex_coord[2] += tex_step[2];					\
+-           dest += 4;							\
+-	}
++#define SPAN_LINEAR(DO_TEX,COMP) do {                                   \
++   GLuint ez = span->z;                                                 \
++   const GLuint ez_step = (GLuint)span->zStep;                          \
++   GLfloat invQ0 = tex_coord[2] ? (1.0F / tex_coord[2]) : 1.0F;         \
++   GLfixed s_cur = FloatToFixed(tex_coord[0] * invQ0) - FIXED_HALF;     \
++   GLfixed t_cur = FloatToFixed(tex_coord[1] * invQ0) - FIXED_HALF;     \
++   for (i = 0; i < span->end; ) {                                       \
++      const GLuint rem = span->end - i;                                 \
++      const GLuint chunk = rem >= 8u ? 8u : rem;                        \
++      tex_coord[0] += tex_step[0] * (GLfloat)chunk;                     \
++      tex_coord[1] += tex_step[1] * (GLfloat)chunk;                     \
++      tex_coord[2] += tex_step[2] * (GLfloat)chunk;                     \
++      const GLfloat invQ1 = tex_coord[2] ? (1.0F / tex_coord[2]) : 1.0F;\
++      const GLfixed s_next = FloatToFixed(tex_coord[0] * invQ1) - FIXED_HALF; \
++      const GLfixed t_next = FloatToFixed(tex_coord[1] * invQ1) - FIXED_HALF; \
++      const GLfixed ds = chunk == 8u ? ((s_next - s_cur) >> 3)          \
++                                     : ((s_next - s_cur) / (GLint)chunk);\
++      const GLfixed dt = chunk == 8u ? ((t_next - t_cur) >> 3)          \
++                                     : ((t_next - t_cur) / (GLint)chunk);\
++      GLfixed s_fix = s_cur;                                            \
++      GLfixed t_fix = t_cur;                                            \
++      for (GLuint k = 0; k < chunk; k++, i++, ez += ez_step) {          \
++         if (!early_z || ez <= early_z[i]) {                            \
++            const GLint s = FixedToInt(FixedFloor(s_fix)) & info->smask;\
++            const GLint t = FixedToInt(FixedFloor(t_fix)) & info->tmask;\
++            const GLfixed sf = s_fix & FIXED_FRAC_MASK;                 \
++            const GLfixed tf = t_fix & FIXED_FRAC_MASK;                 \
++            const GLint pos = (t << info->twidth_log2) + s;             \
++            const GLchan *tex00 = info->texture + COMP * pos;           \
++            const GLchan *tex10 = tex00 + info->tbytesline;             \
++            const GLchan *tex01 = tex00 + COMP;                         \
++            const GLchan *tex11 = tex10 + COMP;                         \
++            if (t == info->tmask) {                                     \
++               tex10 -= info->tsize;                                    \
++               tex11 -= info->tsize;                                    \
++            }                                                           \
++            if (s == info->smask) {                                     \
++               tex01 -= info->tbytesline;                               \
++               tex11 -= info->tbytesline;                               \
++            }                                                           \
++            DO_TEX;                                                     \
++         }                                                              \
++         span->red   += span->redStep;                                  \
++         span->green += span->greenStep;                                \
++         span->blue  += span->blueStep;                                 \
++         span->alpha += span->alphaStep;                                \
++         s_fix += ds;                                                   \
++         t_fix += dt;                                                   \
++         dest += 4;                                                     \
++      }                                                                 \
++      s_cur = s_next;                                                   \
++      t_cur = t_next;                                                   \
++   }                                                                    \
++} while (0)
+@@ -745 +827,15 @@
 -            SPAN_LINEAR(LINEAR_RGBA;MODULATE,4);
 +         {
 +            GLint previous = -1;

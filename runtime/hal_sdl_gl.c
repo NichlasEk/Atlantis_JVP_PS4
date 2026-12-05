@@ -20,6 +20,7 @@ static SDL_Window   *g_win = NULL;
 static OSMesaContext g_ctx;
 static SDL_Surface *frame;
 static struct SwsContext *menu_scaler;
+static int g_frame_drawn_2d;
 void ps4_pad_poll(SDL_Window *window);
 int SDL_SendMouseMotion(SDL_Window *, Uint32, int, int, int);
 #else
@@ -163,9 +164,10 @@ int hal_init(int width, int height, const char *title, int headless, const char 
     }
 
 #ifdef __ORBIS__
-    /* Rasterize the original 4:3 scene at 720 lines before VIDEOOUT. */
-    g_win_w = 960;
-    g_win_h = 720;
+    /* Rasterize 3D at 640 x 480 (2.25x fewer pixels than 960 x 720) and
+     * upscale to 960 x 720 on the 1280 x 720 VideoOut surface. */
+    g_win_w = 640;
+    g_win_h = 480;
     SDL_DisplayMode display;
     if (SDL_GetCurrentDisplayMode(0,&display)) return -1;
     g_win = SDL_CreateWindow(title, 0, 0, display.w, display.h, SDL_WINDOW_SHOWN);
@@ -571,6 +573,9 @@ void hal_draw_tlverts(uint32_t prim_type, const HalVertex *verts, uint32_t vcoun
     }
 
     g_frame_had_3d = 1;
+#ifdef __ORBIS__
+    g_frame_drawn_2d = 0;
+#endif
 
     if (g_fog_enable && (!g_fog_table_mode || (g_fog_end > g_fog_start && g_fog_end <= 1.01f))) {
         GLfloat fc[4] = {
@@ -686,20 +691,52 @@ int hal_blit_to_scene(uint32_t tex_id, int dx, int dy, int sx, int sy,
 }
 
 #ifdef __ORBIS__
+/* Fast 1.5x (2->3) box-filtered upscale from 640x480 RGBA32 to 960x720 RGBA32. */
+static inline uint32_t avg_rgba(uint32_t a, uint32_t b) {
+    return ((a & 0xfefefefeu) >> 1) + ((b & 0xfefefefeu) >> 1) + (a & b & 0x01010101u);
+}
+static void upscale_row_2_to_3(uint32_t *dst, const uint32_t *src, int src_w) {
+    for (int x = 0; x < src_w; x += 2) {
+        uint32_t p0 = src[x];
+        uint32_t p1 = src[x + 1];
+        dst[0] = p0;
+        dst[1] = avg_rgba(p0, p1);
+        dst[2] = p1;
+        dst += 3;
+    }
+}
+static void upscale_frame_2_to_3(SDL_Surface *src, SDL_Surface *dst, SDL_Rect r) {
+    const int sw = src->w, sh = src->h;
+    const int dw = r.w;
+    for (int sy = 0, dy = r.y; sy < sh; sy += 2, dy += 3) {
+        const uint32_t *s0 = (const uint32_t *)((const uint8_t *)src->pixels + sy * src->pitch);
+        const uint32_t *s1 = (const uint32_t *)((const uint8_t *)src->pixels + (sy + 1) * src->pitch);
+        uint32_t *d0 = (uint32_t *)((uint8_t *)dst->pixels + dy * dst->pitch) + r.x;
+        uint32_t *d1 = (uint32_t *)((uint8_t *)dst->pixels + (dy + 1) * dst->pitch) + r.x;
+        uint32_t *d2 = (uint32_t *)((uint8_t *)dst->pixels + (dy + 2) * dst->pitch) + r.x;
+        upscale_row_2_to_3(d0, s0, sw);
+        upscale_row_2_to_3(d2, s1, sw);
+        for (int x = 0; x < dw; ++x) d1[x] = avg_rgba(d0[x], d2[x]);
+    }
+}
+
 int hal_draw_menu_pixels(const uint8_t *pixels, int width, int height, int pitch, int bits) {
-    if (g_frame_had_3d || !frame || SDL_ShowCursor(SDL_QUERY) != SDL_ENABLE) return 0;
-    SDL_Rect view = game_rect(frame->w, frame->h);
+    if (g_frame_had_3d || !g_win) return 0;
+    SDL_Surface *display = SDL_GetWindowSurface(g_win);
+    if (!display || display->format->Rmask != 0xff) return 0;
+    SDL_Rect view = game_rect(display->w, display->h);
     enum AVPixelFormat format = bits == 16 ? AV_PIX_FMT_RGB565LE : AV_PIX_FMT_BGRA;
     menu_scaler = sws_getCachedContext(menu_scaler, width, height, format,
-            view.w, view.h, AV_PIX_FMT_RGBA, SWS_BILINEAR | SWS_FULL_CHR_H_INT,
+            view.w, view.h, AV_PIX_FMT_RGBA, SWS_FAST_BILINEAR,
             NULL, NULL, NULL);
     if (!menu_scaler) return 0;
-    glFinish();
     const uint8_t *src[4] = {pixels};
     int src_stride[4] = {pitch};
-    uint8_t *dst[4] = {(uint8_t *)frame->pixels + view.y * frame->pitch + view.x * 4};
-    int dst_stride[4] = {frame->pitch};
-    return sws_scale(menu_scaler, src, src_stride, 0, height, dst, dst_stride) == view.h;
+    uint8_t *dst[4] = {(uint8_t *)display->pixels + view.y * display->pitch + view.x * 4};
+    int dst_stride[4] = {display->pitch};
+    if (sws_scale(menu_scaler, src, src_stride, 0, height, dst, dst_stride) != view.h) return 0;
+    g_frame_drawn_2d = 1;
+    return 1;
 }
 #endif
 
@@ -812,19 +849,24 @@ int hal_present(void) {
         save_ppm(g_screenshot_path);
     }
 #ifdef __ORBIS__
-    glFinish();
     SDL_Surface *display = SDL_GetWindowSurface(g_win);
     if (!display) return 1;
     SDL_Rect destination = game_rect(display->w, display->h);
-    if (SDL_BlitScaled(frame, NULL, display, &destination)) return 1;
+    if (!g_frame_drawn_2d) {
+        glFinish();
+        if (frame->w * 3 == destination.w * 2 && frame->h * 3 == destination.h * 2 &&
+            display->format->Rmask == frame->format->Rmask) {
+            upscale_frame_2_to_3(frame, display, destination);
+        } else if (SDL_BlitScaled(frame, NULL, display, &destination)) {
+            return 1;
+        }
+        /* OSMesa keeps the last image in its buffer across flips. Unpainted
+         * portions of the next movie, HUD or menu frame start black. */
+        memset(frame->pixels, 0, (size_t)frame->pitch * (size_t)frame->h);
+    }
+    g_frame_drawn_2d = 0;
     if (SDL_ShowCursor(SDL_QUERY)==SDL_ENABLE) draw_menu_pointer(display, destination);
     if (SDL_UpdateWindowSurface(g_win)) return 1;
-    /* OSMesa keeps the last image in its buffer across flips. Unpainted
-     * portions of the next movie, HUD or menu frame start black. */
-    glPushAttrib(GL_COLOR_BUFFER_BIT);
-    glClearColor(0,0,0,1);
-    glClear(GL_COLOR_BUFFER_BIT);
-    glPopAttrib();
     Uint32 end=SDL_GetTicks();
     present_ms+=end-present_start;
     if (g_frame_count%120==0) {

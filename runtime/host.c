@@ -155,8 +155,9 @@ static void update_server(RecompCpu *cpu, RecompFn update) {
     const float previous = mem_rf32(cpu, server + 0x6c0) - offset;
     const float elapsed = end - previous;
     if (!(flags & 1) && !mem_r32(cpu, server + 0x198) && !(mem_r32(cpu, server + 0x19c) & 1) &&
-        elapsed > 1.0f / 30.0f && elapsed <= 0.2f) {
+        elapsed > 1.0f / 30.0f && elapsed <= 1.0f) {
         unsigned steps = (unsigned)ceilf(elapsed * 30.0f);
+        if (steps > 30u) steps = 30u;
         static int reported;
         if (!reported) {
             fprintf(stderr, "[simulation] %.1f ms across %u local server ticks\n", elapsed * 1000, steps);

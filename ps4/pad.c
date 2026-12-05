@@ -14,26 +14,40 @@ static int axis(int value) {
     if (abs(value) < 24) return 0;
     return value > 0 ? value-23 : value+23;
 }
-/* A reversal between opposite rails must persist for two distinct pad
- * reports. Sampling the same report twice cannot confirm a change. */
+/* Suppress worn DualShock 4 potentiometer dropouts that jump from one
+ * direction to the opposite (or briefly dip through center into the opposite
+ * direction). Normal reversals that rest in the deadzone for >= 40 ms are
+ * instant; direct jumps require 90 ms of sustained opposite input across
+ * distinct pad reports. */
 struct StickAxis {
     int accepted, pending;
     uint64_t timestamp;
+    Uint32 pending_since;
+    Uint32 zero_since;
 };
-static int menu_axis(struct StickAxis *state, int raw, uint64_t timestamp) {
+static int filter_axis(struct StickAxis *state, int raw, uint64_t timestamp, Uint32 now, const char *name) {
     int value=axis(raw);
-    if ((value>95 && state->accepted < -95) || (value < -95 && state->accepted>95)) {
+    if (value==0) {
+        state->pending=0;
+        state->pending_since=0;
+        if (!state->zero_since) state->zero_since=now;
+        if (now - state->zero_since >= 40) state->accepted=0;
+        return 0;
+    }
+    state->zero_since=0;
+    if (abs(state->accepted)>=15 && ((value>0) != (state->accepted>0))) {
         int sign=value>0 ? 1 : -1;
-        if (state->pending!=sign || state->timestamp==timestamp) {
-            if (state->pending!=sign) {
-                static unsigned reports;
-                if (reports++<12)
-                    fprintf(stderr,"[pad] opposite rails %d to %d (raw %d)\n",state->accepted,value,raw);
-                state->pending=sign;
-                state->timestamp=timestamp;
-            }
+        if (state->pending!=sign) {
+            static unsigned reports;
+            if (reports++<20)
+                fprintf(stderr,"[pad] filtered %s reversal %d to %d (raw %d)\n",name,state->accepted,value,raw);
+            state->pending=sign;
+            state->timestamp=timestamp;
+            state->pending_since=now;
             return 0;
         }
+        if (state->timestamp==timestamp || now - state->pending_since < 90)
+            return 0;
     }
     state->pending=0;
     state->accepted=value;
@@ -86,21 +100,26 @@ void ps4_pad_poll(SDL_Window *window) {
         int down=!!(keys&map[i].mask);
         if (down != !!(previous&map[i].mask)) SDL_SendKeyboardKey(down,map[i].code);
     }
-    static struct StickAxis stick_x, stick_y;
+    static struct StickAxis stick_rx, stick_ry, stick_lx, stick_ly;
     static float fraction_x, fraction_y;
     static int last_menu;
     if (!connected || last_menu!=menu) {
-        stick_x=(struct StickAxis){0};
-        stick_y=(struct StickAxis){0};
+        stick_rx=(struct StickAxis){0};
+        stick_ry=(struct StickAxis){0};
+        stick_lx=(struct StickAxis){0};
+        stick_ly=(struct StickAxis){0};
         fraction_x=fraction_y=0;
     }
     last_menu=menu;
     if (connected) {
         if (dt>100) dt=100;
-        int vx=axis(pad.rightStick.x), vy=axis(pad.rightStick.y);
+        int vx=filter_axis(&stick_rx,pad.rightStick.x,pad.timestamp,now,menu ? "menu-rx" : "3d-rx");
+        int vy=filter_axis(&stick_ry,pad.rightStick.y,pad.timestamp,now,menu ? "menu-ry" : "3d-ry");
         if (menu) {
-            vx=menu_axis(&stick_x,pad.rightStick.x,pad.timestamp);
-            vy=menu_axis(&stick_y,pad.rightStick.y,pad.timestamp);
+            int lx=filter_axis(&stick_lx,pad.leftStick.x,pad.timestamp,now,"menu-lx");
+            int ly=filter_axis(&stick_ly,pad.leftStick.y,pad.timestamp,now,"menu-ly");
+            vx = abs(lx) > abs(vx) ? lx : vx;
+            vy = abs(ly) > abs(vy) ? ly : vy;
             if (pad.buttons & (ORBIS_PAD_BUTTON_LEFT|ORBIS_PAD_BUTTON_RIGHT))
                 vx=38*(!!(pad.buttons&ORBIS_PAD_BUTTON_RIGHT)-!!(pad.buttons&ORBIS_PAD_BUTTON_LEFT));
             if (pad.buttons & (ORBIS_PAD_BUTTON_UP|ORBIS_PAD_BUTTON_DOWN))

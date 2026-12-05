@@ -20,5 +20,5 @@ ln -sf linux-osmesa configs/current
 mkdir -p lib
 make -C src/mesa MKDEP=true -j"${JOBS:-4}" ../../lib/libOSMesa.a \
     CC="clang --target=x86_64-pc-freebsd12-elf --sysroot=$sdk -isystem $sdk/include" \
-    CFLAGS="-std=gnu99 -Wno-error=implicit-function-declaration -O2 -march=btver2 -fPIC -fcommon -fno-strict-aliasing" \
+    CFLAGS="-std=gnu99 -Wno-error=implicit-function-declaration -O3 -march=btver2 -fPIC -fcommon -fno-strict-aliasing" \
     OSMESA_LIB_NAME=libOSMesa.a OSMESA_LIB_DEPS= MKLIB_OPTIONS=-static

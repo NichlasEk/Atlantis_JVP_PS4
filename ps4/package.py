@@ -25,7 +25,7 @@ data = root / "data"
 game = data / "installed/Atlantis"
 cache = (build/"CMakeCache.txt").read_text().splitlines()
 images = Path(next(line.split("=", 1)[1] for line in cache if line.startswith("gen:PATH=")))
-version = "0.10"
+version = "0.12"
 variant = "slim" if args.external_data else "local"
 destination = build/f"Atlantis-JVP-PS4-{version}-{variant}.pkg"
 

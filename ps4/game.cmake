@@ -13,8 +13,8 @@ set(CMAKE_ASM_COMPILER clang)
 set(CMAKE_ASM_COMPILER_TARGET x86_64-pc-freebsd12-elf)
 enable_language(ASM)
 add_executable(atlantis-ps4 ${runtime_sources} ps4/context.S ps4/pad.c ps4/storage.c ps4/sdl_rwops.c ps4/sdl_semaphore.c)
-# DirectDraw's pixel conversion and blits run on the Jaguar CPU.
-set_source_files_properties(runtime/draw.c PROPERTIES COMPILE_OPTIONS "-O3;-march=btver2")
+# DirectDraw's pixel conversion, blits and 2->3 upscaling run on the Jaguar CPU.
+set_source_files_properties(runtime/draw.c runtime/hal_sdl_gl.c PROPERTIES COMPILE_OPTIONS "-O3;-march=btver2")
 add_dependencies(atlantis-ps4 ps4-mesa ps4-sdl atlantis-ps4-core)
 target_include_directories(atlantis-ps4 PRIVATE runtime ps4 "${gen}" "${mesa}/include"
     "${PACBREW}/include" "${PACBREW}/include/SDL2")
