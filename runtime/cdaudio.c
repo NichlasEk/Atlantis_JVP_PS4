@@ -8,7 +8,13 @@
 
 #ifdef __ORBIS__
 #include "direct_memory.h"
+#include "assets.h"
+#define DISC_CUE (ps4_assets->cue)
+#define DISC_BIN (ps4_assets->bin)
 static DirectMemory cdda_memory;
+#else
+#define DISC_CUE MEDIA_DIR "/Atlantis.cue"
+#define DISC_BIN MEDIA_DIR "/Atlantis.bin"
 #endif
 static uint64_t first_sample;
 static int16_t *disc;
@@ -18,7 +24,7 @@ static _Atomic int playing;
 
 static int open_disc(void) {
     if (disc) return 1;
-    FILE *cue = fopen(MEDIA_DIR "/Atlantis.cue","r");
+    FILE *cue = fopen(DISC_CUE,"r");
     if (!cue) return 0;
     char line[512];
     int track=0, m, s, f;
@@ -30,32 +36,36 @@ static int open_disc(void) {
         }
     }
     fclose(cue);
-    struct stat st;
-    if (stat(MEDIA_DIR "/Atlantis.bin",&st) || tracks!=14) return 0;
-#ifdef __ORBIS__
-    /* Keep the data track off the console heap. Audio callbacks only touch RAM. */
-    off_t offset=(off_t)start[2]*2352;
-    if (offset>=st.st_size) return 0;
-    size_t bytes=st.st_size-offset;
-    FILE *raw=fopen(MEDIA_DIR "/Atlantis.bin","rb");
-    if (!raw) return 0;
-    if (fseeko(raw,offset,SEEK_SET) || !direct_allocate(&cdda_memory,bytes)) {
-        fclose(raw);
+    if (tracks!=14) {
+        fprintf(stderr,"[cdda] expected 14 tracks, found %u in %s\n",tracks,DISC_CUE);
         return 0;
     }
+#ifdef __ORBIS__
+    /* Use the stream length, as in the DirectDraw file adapter. */
+    FILE *raw=fopen(DISC_BIN,"rb");
+    if (!raw) return 0;
+    off_t size=fseeko(raw,0,SEEK_END)==0 ? ftello(raw) : -1;
+    off_t offset=(off_t)start[2]*2352;
+    if (size<=offset || fseeko(raw,offset,SEEK_SET)) { fclose(raw); return 0; }
+    size_t bytes=(size_t)(size-offset);
+    if (!direct_allocate(&cdda_memory,bytes)) { fclose(raw); return 0; }
     size_t n=fread(cdda_memory.ptr,1,bytes,raw);
     fclose(raw);
     if (n!=bytes) { direct_release(&cdda_memory); return 0; }
+    fprintf(stderr,"[cdda] loaded %zu bytes of CD audio from %s\n",bytes,DISC_BIN);
     void *p=cdda_memory.ptr;
     first_sample=(uint64_t)start[2]*588;
 #else
-    int fd=open(MEDIA_DIR "/Atlantis.bin",O_RDONLY);
+    struct stat st;
+    if (stat(DISC_BIN,&st)) return 0;
+    off_t size=st.st_size;
+    int fd=open(DISC_BIN,O_RDONLY);
     if (fd<0) return 0;
-    void *p=mmap(NULL,st.st_size,PROT_READ,MAP_PRIVATE,fd,0);
+    void *p=mmap(NULL,size,PROT_READ,MAP_PRIVATE,fd,0);
     close(fd);
     if (p==MAP_FAILED) return 0;
 #endif
-    start[tracks+1]=st.st_size/2352;
+    start[tracks+1]=size/2352;
     disc=p;
     return 1;
 }

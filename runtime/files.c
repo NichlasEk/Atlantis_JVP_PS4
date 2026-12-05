@@ -22,7 +22,8 @@ static struct Search {
 } searches[128];
 
 #ifdef __ORBIS__
-/* /app0 is read-only. Cache the spelling found on disc, including directory
+#include "assets.h"
+/* Disc assets are read-only. Cache the spelling found on disc, including directory
  * components shared by different sounds and textures. A collision simply
  * takes the normal lookup path. Saves stay on the writable file path. */
 typedef struct {
@@ -99,7 +100,8 @@ int resolve_game_path(const char *win, char out[PATH_MAX], int create) {
     }
     size_t n=strcspn(first,"/\\");
     if (n==6 && (!strncasecmp(first,"myproj",n) || !strncasecmp(first,"Movies",n))) {
-        root="/app0/game";
+        if (create) return 0;
+        root=ps4_assets->game;
         disc=1;
     }
 #endif
@@ -186,7 +188,7 @@ int file_call(RecompCpu *cpu, const char *name, uint32_t *error) {
         *error = 5;
         RET(4, 0);
     }
-    if (API("DeleteFileA")) RET(1, resolve_game_path(STR(0), path, 0) && !unlink(path));
+    if (API("DeleteFileA")) RET(1, resolve_game_path(STR(0), path, 1) && !unlink(path));
     if (API("GetFullPathNameA")) {
         const char *input = STR(0);
         char full[PATH_MAX];
@@ -209,7 +211,9 @@ int file_call(RecompCpu *cpu, const char *name, uint32_t *error) {
         if (!resolve_game_path(STR(0),path,0) || stat(path,&st) || !S_ISDIR(st.st_mode)) { *error=3; RET(1,0); }
         size_t prefix=strlen(GAME_ROOT);
 #ifdef __ORBIS__
-        if (!strncmp(path,"/app0/game",10)) prefix=10;
+        size_t disc_prefix=strlen(ps4_assets->game);
+        if (!strncmp(path,ps4_assets->game,disc_prefix) && (path[disc_prefix]=='/' || !path[disc_prefix]))
+            prefix=disc_prefix;
 #endif
         snprintf(current_dir,sizeof(current_dir),"C:\\Atlantis%s",path+prefix);
         for (char *p=current_dir;*p;++p) if (*p=='/') *p='\\';
@@ -268,7 +272,7 @@ int file_call(RecompCpu *cpu, const char *name, uint32_t *error) {
         if (disposition == 4) flags |= O_CREAT;
         if (disposition == 5) flags |= O_TRUNC;
         if (getenv("ATLANTIS_TRACE_FILES")) fprintf(stderr, "[open] %s (%u)\n", STR(0), disposition);
-        if (resolve_game_path(STR(0), path, flags & O_CREAT)) {
+        if (resolve_game_path(STR(0), path, flags & (O_CREAT | O_TRUNC | O_WRONLY | O_RDWR))) {
             for (size_t i = 0; i < sizeof(files)/sizeof(*files); ++i) {
                 if (files[i]) continue;
                 int fd = open(path, flags | O_NOFOLLOW, 0600);

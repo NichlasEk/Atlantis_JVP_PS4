@@ -1,16 +1,38 @@
 --- a/src/mesa/swrast/s_triangle.c
 +++ b/src/mesa/swrast/s_triangle.c
-@@ -231,6 +231,9 @@
+@@ -231,6 +231,31 @@
  
  #if CHAN_TYPE != GL_FLOAT
  
-+typedef unsigned char rgba8 __attribute__((ext_vector_type(4), aligned(1), may_alias));
-+typedef int rgba32 __attribute__((ext_vector_type(4)));
++#include <emmintrin.h>
++
++#if FIXED_SHIFT != 11
++#error The SSE2 texture filter expects 11 fractional bits
++#endif
++/* The signed high half of (delta * 16) * (weight * 2) is the original
++ * arithmetic shift by 11, including rounding toward minus infinity.
++ * Each delta is in -255..255 and each weight is in 0..2047. */
++static INLINE __m128i
++lerp_channels(__m128i a, __m128i b, GLint weight)
++{
++   __m128i delta = _mm_slli_epi16(_mm_sub_epi16(b, a), 4);
++   return _mm_add_epi16(a, _mm_mulhi_epi16(delta, _mm_set1_epi16(weight * 2)));
++}
++
++static INLINE __m128i
++two_texels(const GLchan *top, const GLchan *bottom)
++{
++   unsigned t, b;
++   __builtin_memcpy(&t, top, 4);
++   __builtin_memcpy(&b, bottom, 4);
++   __m128i rows = _mm_unpacklo_epi32(_mm_cvtsi32_si128(t), _mm_cvtsi32_si128(b));
++   return _mm_unpacklo_epi8(rows, _mm_setzero_si128());
++}
 +
  struct affine_info
  {
     GLenum filter;
-@@ -289,11 +292,17 @@
+@@ -289,17 +314,24 @@
  
  #define NEAREST_RGBA  COPY_CHAN4(sample, tex00)
  
@@ -19,17 +41,80 @@
 -   sample[GCOMP] = ilerp_2d(sf, tf, tex00[1], tex01[1], tex10[1], tex11[1]);\
 -   sample[BCOMP] = ilerp_2d(sf, tf, tex00[2], tex01[2], tex10[2], tex11[2]);\
 -   sample[ACOMP] = ilerp_2d(sf, tf, tex00[3], tex01[3], tex10[3], tex11[3])
-+/* Interpolate RGBA together with the same signed fixed-point rounding
-+ * used by ilerp_2d. Four-byte loads also work on unaligned texels. */
-+#define READ_RGBA(ptr) __builtin_convertvector(*(const rgba8 *)(ptr), rgba32)
-+#define LINEAR_RGBA do {                                                \
-+   rgba32 top = READ_RGBA(tex00), bottom = READ_RGBA(tex10);            \
-+   top += (sf * (READ_RGBA(tex01) - top)) >> FIXED_SHIFT;               \
-+   bottom += (sf * (READ_RGBA(tex11) - bottom)) >> FIXED_SHIFT;         \
-+   rgba8 value = __builtin_convertvector(top +                          \
-+                  ((tf * (bottom - top)) >> FIXED_SHIFT), rgba8);       \
-+   __builtin_memcpy(sample, &value, sizeof(value));                     \
+-
+-#define MODULATE							  \
+-   dest[RCOMP] = span->red   * (sample[RCOMP] + 1u) >> (FIXED_SHIFT + 8); \
+-   dest[GCOMP] = span->green * (sample[GCOMP] + 1u) >> (FIXED_SHIFT + 8); \
+-   dest[BCOMP] = span->blue  * (sample[BCOMP] + 1u) >> (FIXED_SHIFT + 8); \
+-   dest[ACOMP] = span->alpha * (sample[ACOMP] + 1u) >> (FIXED_SHIFT + 8)
++#define LINEAR_RGBA do {                                               \
++   __m128i rows = lerp_channels(two_texels(tex00, tex10),              \
++                                 two_texels(tex01, tex11), sf);       \
++   __m128i pixel = lerp_channels(rows, _mm_srli_si128(rows, 8), tf);  \
++   unsigned packed = _mm_cvtsi128_si32(_mm_packus_epi16(pixel, pixel)); \
++   __builtin_memcpy(sample, &packed, 4);                              \
++} while (0)
++
++#define MODULATE do {                                                  \
++   typedef unsigned int color4 __attribute__((ext_vector_type(4)));   \
++   typedef unsigned char byte4 __attribute__((ext_vector_type(4)));   \
++   byte4 texel;                                                       \
++   __builtin_memcpy(&texel, sample, 4);                               \
++   color4 color = {span->red, span->green, span->blue, span->alpha};   \
++   color *= __builtin_convertvector(texel, color4) + 1u;              \
++   texel = __builtin_convertvector(color >> (FIXED_SHIFT + 8), byte4); \
++   __builtin_memcpy(dest, &texel, 4);                                 \
 +} while (0)
  
- #define MODULATE							  \
-    dest[RCOMP] = span->red   * (sample[RCOMP] + 1u) >> (FIXED_SHIFT + 8); \
+ #define DECAL								\
+    dest[RCOMP] = ((CHAN_MAX - sample[ACOMP]) * span->red +		\
+@@ -588,0 +621,22 @@
++/* A completely hidden span cannot affect color or depth. Alpha testing and
++ * scissoring can only reject more pixels. Stencil must still see Z failures.
++ * The unsigned progression matches the deep-Z path in s_span.c. */
++static INLINE GLboolean
++hidden_depth_span(GLcontext *ctx, const SWspan *span)
++{
++   const struct gl_framebuffer *fb = ctx->DrawBuffer;
++   struct gl_renderbuffer *rb = fb->_DepthBuffer;
++   if (!ctx->Depth.Test || ctx->Depth.Func != GL_LEQUAL || ctx->Stencil.Enabled ||
++       !rb || rb->DataType != GL_UNSIGNED_INT || fb->Visual.depthBits <= 16 ||
++       !(span->interpMask & SPAN_Z) || (span->arrayMask & (SPAN_Z | SPAN_XY)) ||
++       span->end < 8 || (GLuint)span->y >= rb->Height ||
++       (GLuint)span->x >= rb->Width || span->end > rb->Width - (GLuint)span->x)
++      return GL_FALSE;
++   const GLuint *depth = rb->GetPointer(ctx, rb, span->x, span->y);
++   if (!depth) return GL_FALSE;
++   GLuint z = span->z;
++   for (GLuint i = 0; i < span->end; ++i, z += (GLuint)span->zStep)
++      if (z <= depth[i]) return GL_FALSE;
++   return GL_TRUE;
++}
++
+@@ -592,0 +647 @@
++   if (hidden_depth_span(ctx, span)) return;
+@@ -623,4 +678,3 @@
+-           GLdouble invQ = tex_coord[2] ?				\
+-                                 (1.0 / tex_coord[2]) : 1.0;            \
+-           const GLfloat s_tmp = (GLfloat) (tex_coord[0] * invQ);	\
+-           const GLfloat t_tmp = (GLfloat) (tex_coord[1] * invQ);	\
++           const GLfloat divisor = tex_coord[2] ? tex_coord[2] : 1.0F;  \
++           const GLfloat s_tmp = tex_coord[0] / divisor;                \
++           const GLfloat t_tmp = tex_coord[1] / divisor;                \
+@@ -745 +799,15 @@
+-            SPAN_LINEAR(LINEAR_RGBA;MODULATE,4);
++         {
++            GLint previous = -1;
++            __m128i left = _mm_setzero_si128(), right = left;
++            SPAN_LINEAR(
++               if (pos != previous) {
++                  left = two_texels(tex00, tex10);
++                  right = two_texels(tex01, tex11);
++                  previous = pos;
++               }
++               __m128i rows = lerp_channels(left, right, sf);
++               __m128i pixel = lerp_channels(rows, _mm_srli_si128(rows, 8), tf);
++               unsigned packed = _mm_cvtsi128_si32(_mm_packus_epi16(pixel, pixel));
++               __builtin_memcpy(sample, &packed, 4);
++               MODULATE,4);
++         }

@@ -7,17 +7,18 @@ add_custom_target(ps4-mesa DEPENDS "${mesa}/lib/libOSMesa.a")
 set(ps4_sdl "${CMAKE_CURRENT_BINARY_DIR}/deps/libSDL2-atlantis.a")
 add_custom_command(OUTPUT "${ps4_sdl}"
     COMMAND sh "${CMAKE_CURRENT_SOURCE_DIR}/ps4/build-sdl-audio.sh" "${CMAKE_CURRENT_BINARY_DIR}/deps"
-    DEPENDS ps4/build-sdl-audio.sh "${OPENORBIS}/lib/libSDL2.a" VERBATIM)
+    DEPENDS ps4/sdl-video.patch ps4/build-sdl-audio.sh "${OPENORBIS}/lib/libSDL2.a" VERBATIM)
 add_custom_target(ps4-sdl DEPENDS "${ps4_sdl}")
 set(CMAKE_ASM_COMPILER clang)
 set(CMAKE_ASM_COMPILER_TARGET x86_64-pc-freebsd12-elf)
 enable_language(ASM)
 add_executable(atlantis-ps4 ${runtime_sources} ps4/context.S ps4/pad.c ps4/storage.c ps4/sdl_rwops.c ps4/sdl_semaphore.c)
+# DirectDraw's pixel conversion and blits run on the Jaguar CPU.
+set_source_files_properties(runtime/draw.c PROPERTIES COMPILE_OPTIONS "-O3;-march=btver2")
 add_dependencies(atlantis-ps4 ps4-mesa ps4-sdl atlantis-ps4-core)
 target_include_directories(atlantis-ps4 PRIVATE runtime ps4 "${gen}" "${mesa}/include"
     "${PACBREW}/include" "${PACBREW}/include/SDL2")
-target_compile_definitions(atlantis-ps4 PRIVATE SDL_BYTEORDER=1234 GAME_ROOT="/data/AtlantisJVP"
-    IMAGE_DIR="/app0/images/" MEDIA_DIR="/app0/media")
+target_compile_definitions(atlantis-ps4 PRIVATE SDL_BYTEORDER=1234 GAME_ROOT="/data/AtlantisJVP")
 file(READ "${OPENORBIS}/link.x" link_script)
 string(REPLACE "*(.data)" "*(.data .data.*)" link_script "${link_script}")
 file(WRITE "${CMAKE_CURRENT_BINARY_DIR}/link.x" "${link_script}")

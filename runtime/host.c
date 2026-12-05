@@ -2,6 +2,7 @@
 #include "bink.h"
 #ifdef __ORBIS__
 #include "direct_memory.h"
+#include "assets.h"
 #endif
 
 typedef struct {
@@ -33,7 +34,12 @@ static unsigned char needs_reload[COUNT(modules)];
 
 static int load_image(RecompCpu *cpu, const Module *m) {
     char path[4096];
-    if (snprintf(path, sizeof(path), "%s%s", IMAGE_DIR, m->image) >= (int)sizeof(path)) return 0;
+#ifdef __ORBIS__
+    const char *images = ps4_assets->images;
+#else
+    const char *images = IMAGE_DIR;
+#endif
+    if (snprintf(path, sizeof(path), "%s%s", images, m->image) >= (int)sizeof(path)) return 0;
     FILE *file = fopen(path, "rb");
     if (!file) {
         perror(path);

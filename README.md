@@ -55,10 +55,12 @@ cmake -S . -B build/ps4 -G Ninja -DCMAKE_TOOLCHAIN_FILE=ps4/toolchain.cmake \
     -DCMAKE_BUILD_TYPE=Release -DCMAKE_C_FLAGS_RELEASE='-O1 -DNDEBUG'
 cmake --build build/ps4 -j4
 python3 ps4/package.py build/ps4
-ps4/unpack-shad.sh build/ps4/Atlantis-JVP-PS4-0.05-local.pkg build/ps4/shad-005
+ps4/unpack-shad.sh build/ps4/Atlantis-JVP-PS4-0.10-local.pkg build/ps4/shad-010-local
 python3 ps4/shad_profile.py
-shadps4 -g build/ps4/shad-005/uroot/eboot.bin
+shadps4 -g "$PWD/build/ps4/shad-010-local/uroot/eboot.bin"
 ```
+
+För ett litet testpaket med externa resurser, kör `python3 ps4/package.py build/ps4 --external-data`. Kopiera `build/ps4/AtlantisJVP-assets-v1/` till `/data/AtlantisJVP-assets-v1/` på konsolen och installera `build/ps4/Atlantis-JVP-PS4-0.10-slim.pkg`. Koduppdateringar kan sedan återanvända den katalogen. Sparfiler och konfiguration ligger i `/data/AtlantisJVP/`. Aktuella mätningar och nästa hårdvaruprov finns i [handoffen till Neon](HANDOFF-NEON.md).
 
 OpenOrbis kan väljas med `OO_PS4_TOOLCHAIN` och Pacbrew med CMake-variabeln `PACBREW`. Profilinstallationen väljer spelspecifika layouter i shadPS4 och lägger till Atlantis som `ATJV02001`. Den sparar en säkerhetskopia av tidigare inställningar vid ändring. Starta om emulatorn för att läsa valet. Med en separat shadPS4-användarkatalog kan du ange den som argument till `ps4/shad_profile.py`.
 
@@ -66,6 +68,7 @@ OpenOrbis kan väljas med `OO_PS4_TOOLCHAIN` och Pacbrew med CMake-variabeln `PA
 | --- | --- | --- |
 | Gå | Vänster spak eller styrkors | WASD |
 | Titta runt eller flytta menypekaren | Höger spak | Piltangenter, eller F7 för musstyrning |
+| Flytta menypekaren långsamt | Styrkors | |
 | Skjut med valt verktyg | R2 | Vänster Ctrl eller vänster musknapp |
 | Zooma | L2 | Höger musknapp |
 | Välj i menyn eller hoppa i spelet | Kryss | Enter eller mellanslag |

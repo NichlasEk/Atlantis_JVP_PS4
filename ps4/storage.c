@@ -1,3 +1,4 @@
+#include "assets.h"
 #include <dirent.h>
 #include <errno.h>
 #include <stdarg.h>
@@ -9,6 +10,11 @@
 
 extern int kernel_flock(int, int) __asm__("sceKernelFlock");
 int flock(int fd, int operation) { return kernel_flock(fd,operation); }
+
+#define ASSETS_AT(root) {root "/game",root "/images/",root "/media/Atlantis.cue",root "/media/Atlantis.bin"}
+static const AtlantisAssets bundled=ASSETS_AT("/app0");
+static const AtlantisAssets external=ASSETS_AT(ATLANTIS_EXTERNAL_ASSETS);
+const AtlantisAssets *ps4_assets=&bundled;
 
 static FILE *runtime_log;
 int __wrap_fprintf(FILE *stream,const char *format,...) {
@@ -26,7 +32,7 @@ int __wrap_fprintf(FILE *stream,const char *format,...) {
 }
 static int seed_file(const char *name) {
     char src[512],dst[512],tmp[520];
-    snprintf(src,sizeof(src),"/app0/game/%s",name);
+    snprintf(src,sizeof(src),"%s/%s",ps4_assets->game,name);
     struct stat st;
     if (stat(src,&st)) return 0;
     if (S_ISDIR(st.st_mode)) {
@@ -58,8 +64,16 @@ int ps4_prepare_storage(void) {
     if (runtime_log) setvbuf(runtime_log,NULL,_IOLBF,0);
     setvbuf(stderr,NULL,_IONBF,0);
     fprintf(stderr,"Atlantis PS4 startup\n");
-    DIR *dir=opendir("/app0/game");
-    if (!dir) return 0;
+    DIR *dir=opendir(bundled.game);
+    if (!dir && errno==ENOENT) {
+        ps4_assets=&external;
+        dir=opendir(ps4_assets->game);
+    }
+    fprintf(stderr,"[assets] game directory %s\n",ps4_assets->game);
+    if (!dir) {
+        fprintf(stderr,"[assets] cannot open game directory, errno %d\n",errno);
+        return 0;
+    }
     struct dirent *entry;
     int ok=1;
     while ((entry=readdir(dir)) && ok) ok=seed_file(entry->d_name);

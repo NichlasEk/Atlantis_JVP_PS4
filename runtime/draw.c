@@ -30,6 +30,11 @@ static uint32_t g_primary_backbuf = 0;
 static uint32_t g_primary_surf = 0;
 static uint32_t render_target;
 static uint32_t display_bits = 16;
+#ifdef __ORBIS__
+/* While the menu is presented from system memory, its texture is only
+ * needed when composition returns to Mesa. */
+static uint32_t cpu_menu_surface;
+#endif
 
 static void describe_display_mode(RecompCpu *cpu, uint32_t ddsd, uint32_t w, uint32_t h, uint32_t bits) {
     memset(cpu->mem + ddsd, 0, 124);
@@ -72,6 +77,9 @@ static uint32_t make_com_object(RecompCpu *cpu, uint32_t iface_id, uint32_t extr
  * Texture pixel conversion (16/32-bit DDPIXELFORMAT -> RGBA8888)
  * -------------------------------------------------------------------------- */
 static void upload_surface_to_hal(RecompCpu *cpu, uint32_t surf) {
+#ifdef __ORBIS__
+    if (surf == cpu_menu_surface) return;
+#endif
     uint32_t w = mem_r32(cpu, surf + 16);
     uint32_t h = mem_r32(cpu, surf + 20);
     uint32_t pitch = mem_r32(cpu, surf + 24);
@@ -152,6 +160,37 @@ static void upload_surface_to_hal(RecompCpu *cpu, uint32_t surf) {
     hal_upload_texture(tex_id, (int)w, (int)h, rgba);
 }
 
+#ifdef __ORBIS__
+static void finish_cpu_menu(RecompCpu *cpu) {
+    uint32_t surface = cpu_menu_surface;
+    if (surface) {
+        cpu_menu_surface = 0;
+        upload_surface_to_hal(cpu, surface);
+    }
+}
+#endif
+
+static void draw_backbuffer(RecompCpu *cpu, uint32_t surface) {
+#ifdef __ORBIS__
+    /* A completed 2D menu already exists in system memory. Scale its pixels
+     * directly instead of sampling a fullscreen quad in software Mesa. */
+    if (cpu_menu_surface != surface) finish_cpu_menu(cpu);
+    int bits = mem_r32(cpu, surface + 32);
+    uint32_t pixels = mem_r32(cpu, surface + 28);
+    uint32_t red = mem_r32(cpu, surface + 52), green = mem_r32(cpu, surface + 56);
+    if (pixels && !mem_r32(cpu, surface + 44) &&
+        ((bits == 16 && red == 0xf800 && green == 0x7e0) ||
+         (bits == 32 && red == 0xff0000 && green == 0xff00)) &&
+        hal_draw_menu_pixels(cpu->mem + pixels, mem_r32(cpu, surface + 16),
+                             mem_r32(cpu, surface + 20), mem_r32(cpu, surface + 24), bits)) {
+        cpu_menu_surface = surface;
+        return;
+    }
+    finish_cpu_menu(cpu);
+#endif
+    hal_draw_backbuffer_2d(mem_r32(cpu, surface + 68));
+}
+
 /* Decode D3D7 FVF pre-transformed vertices into HalVertex[] */
 static HalVertex *g_vbuf = NULL;
 static uint32_t   g_vbuf_cap = 0;
@@ -160,6 +199,9 @@ static void dispatch_draw(RecompCpu *cpu, uint32_t ptype, uint32_t fvf,
                           uint32_t vptr, uint32_t vcnt,
                           uint32_t iptr, uint32_t icnt) {
     if (!vptr || vcnt == 0 || vcnt > 65536u) return;
+#ifdef __ORBIS__
+    finish_cpu_menu(cpu);
+#endif
     /* Only XYZRHW (0x004) or XYZ (0x002) supported here */
     uint32_t pos_type = fvf & 0x0Eu;
     uint32_t stride = (pos_type == 0x04u) ? 16u : 12u;
@@ -390,6 +432,9 @@ static uint32_t release_surface(RecompCpu *cpu, uint32_t surf) {
     if (!refs) return 0;
     mem_w32(cpu, surf + 4, --refs);
     if (refs || surf == g_primary_backbuf || surf == g_primary_surf) return refs;
+#ifdef __ORBIS__
+    if (surf == cpu_menu_surface) cpu_menu_surface = 0;
+#endif
     uint32_t child = mem_r32(cpu, surf + NEXT_MIP);
     if (child) release_surface(cpu, child);
     hal_free_texture_id(mem_r32(cpu, surf + 68));
@@ -857,7 +902,7 @@ void recomp_com_dispatch(RecompCpu *cpu, uint32_t com_index) {
                     if (!fx || mem_r32(cpu, fx) < 84) { stdcall_ret(cpu,6,0x80070057u); return; }
                     fill_surface_rect(cpu, self, drc, mem_r32(cpu,fx+80));
                     if (self == g_primary_surf) {
-                        hal_draw_backbuffer_2d(mem_r32(cpu,self+68));
+                        draw_backbuffer(cpu,self);
                         if (hal_present()) { cpu->halted=1; cpu->exit_code=0; }
                     }
                     stdcall_ret(cpu,6,0); return;
@@ -874,7 +919,7 @@ void recomp_com_dispatch(RecompCpu *cpu, uint32_t com_index) {
                     blit_surface_rect(cpu, self, dx, dy, src, sx, sy, sw, sh, flags & 0x8000u);
                 if (src && self==g_primary_surf) {
                     if (full_source) upload_surface_to_hal(cpu,src);
-                    hal_draw_backbuffer_2d(mem_r32(cpu,(full_source ? src:self)+68));
+                    draw_backbuffer(cpu,full_source ? src:self);
                     if (hal_present()) { cpu->halted=1; cpu->exit_code=0; }
                 }
                 stdcall_ret(cpu, 6, 0); return;
@@ -892,14 +937,14 @@ void recomp_com_dispatch(RecompCpu *cpu, uint32_t com_index) {
                     blit_surface_rect(cpu, self, dx, dy, src, sx, sy, sw, sh, arg32(cpu,5)&1);
                 if (src && self==g_primary_surf) {
                     if (full_source) upload_surface_to_hal(cpu,src);
-                    hal_draw_backbuffer_2d(mem_r32(cpu,(full_source ? src:self)+68));
+                    draw_backbuffer(cpu,full_source ? src:self);
                     if (hal_present()) { cpu->halted=1; cpu->exit_code=0; }
                 }
                 stdcall_ret(cpu, 6, 0); return;
             }
             case 11: { /* Flip(this, target, flags) */
                 uint32_t bbsurf = g_primary_backbuf ? g_primary_backbuf : self;
-                hal_draw_backbuffer_2d(mem_r32(cpu, bbsurf + 68));
+                draw_backbuffer(cpu,bbsurf);
                 if (hal_present()) {
                     cpu->halted = 1;
                     cpu->exit_code = 0;

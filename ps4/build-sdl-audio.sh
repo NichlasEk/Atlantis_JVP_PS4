@@ -3,6 +3,7 @@ set -eu
 dest=${1:?pass the build directory}
 sdk=${OO_PS4_TOOLCHAIN:-/opt/openorbis/OpenOrbis/PS4Toolchain}
 revision=7774cf3e7d04448c44d569c50d1f9a4532a2efe7
+video_patch=$(realpath "$(dirname "$0")/sdl-video.patch")
 mkdir -p "$dest"
 cd "$dest"
 if [ ! -f sdl-ps4.tar.gz ]; then
@@ -32,6 +33,12 @@ PY
 clang --target=x86_64-pc-freebsd12-elf -fPIC -O2 -D__PS4__ -D__ORBIS__ \
     --sysroot="$sdk" -isystem "$sdk/include" -I"$source_dir/include" -I"$source_dir/src" \
     -I"$source_dir/src/audio/ps4" -c SDL_ps4audio.c -o SDL_ps4audio.c.o
+# Refresh the two pinned driver sources before reapplying local changes.
+tar xf sdl-ps4.tar.gz "$source_dir/src/video/ps4/SDL_ps4video.c" "$source_dir/src/video/ps4/SDL_ps4video.h"
+patch -d "$source_dir" -p1 < "$video_patch"
+clang --target=x86_64-pc-freebsd12-elf -fPIC -O2 -D__PS4__ -D__ORBIS__ \
+    --sysroot="$sdk" -isystem "$sdk/include" -I"$source_dir/include" -I"$source_dir/src" \
+    -c "$source_dir/src/video/ps4/SDL_ps4video.c" -o SDL_ps4video.c.o
 cp "$sdk/lib/libSDL2.a" libSDL2-atlantis.tmp.a
-llvm-ar r libSDL2-atlantis.tmp.a SDL_ps4audio.c.o
+llvm-ar r libSDL2-atlantis.tmp.a SDL_ps4audio.c.o SDL_ps4video.c.o
 mv libSDL2-atlantis.tmp.a libSDL2-atlantis.a

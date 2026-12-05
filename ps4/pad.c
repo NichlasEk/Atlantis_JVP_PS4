@@ -14,6 +14,31 @@ static int axis(int value) {
     if (abs(value) < 24) return 0;
     return value > 0 ? value-23 : value+23;
 }
+/* A reversal between opposite rails must persist for two distinct pad
+ * reports. Sampling the same report twice cannot confirm a change. */
+struct StickAxis {
+    int accepted, pending;
+    uint64_t timestamp;
+};
+static int menu_axis(struct StickAxis *state, int raw, uint64_t timestamp) {
+    int value=axis(raw);
+    if ((value>95 && state->accepted < -95) || (value < -95 && state->accepted>95)) {
+        int sign=value>0 ? 1 : -1;
+        if (state->pending!=sign || state->timestamp==timestamp) {
+            if (state->pending!=sign) {
+                static unsigned reports;
+                if (reports++<12)
+                    fprintf(stderr,"[pad] opposite rails %d to %d (raw %d)\n",state->accepted,value,raw);
+                state->pending=sign;
+                state->timestamp=timestamp;
+            }
+            return 0;
+        }
+    }
+    state->pending=0;
+    state->accepted=value;
+    return value;
+}
 void ps4_pad_poll(SDL_Window *window) {
     static int handle=-1;
     static Uint32 last, previous;
@@ -34,7 +59,10 @@ void ps4_pad_poll(SDL_Window *window) {
     OrbisPadData pad={0};
     int connected=scePadReadState(handle,&pad)>=0 && pad.connected;
     Uint32 keys=connected ? pad.buttons : 0;
-    if (connected) {
+    int menu=SDL_ShowCursor(SDL_QUERY)==SDL_ENABLE;
+    Uint32 directions=ORBIS_PAD_BUTTON_LEFT|ORBIS_PAD_BUTTON_RIGHT|ORBIS_PAD_BUTTON_UP|ORBIS_PAD_BUTTON_DOWN;
+    if (menu) keys &= ~directions;
+    if (connected && !menu) {
         if (axis(pad.leftStick.x)<-15) keys|=ORBIS_PAD_BUTTON_LEFT;
         if (axis(pad.leftStick.x)>15) keys|=ORBIS_PAD_BUTTON_RIGHT;
         if (axis(pad.leftStick.y)<-15) keys|=ORBIS_PAD_BUTTON_UP;
@@ -58,21 +86,28 @@ void ps4_pad_poll(SDL_Window *window) {
         int down=!!(keys&map[i].mask);
         if (down != !!(previous&map[i].mask)) SDL_SendKeyboardKey(down,map[i].code);
     }
-    int click=!!(keys&ORBIS_PAD_BUTTON_R2) || (cross_is_click && (keys&ORBIS_PAD_BUTTON_CROSS));
-    if (click!=previous_click) {
-        SDL_SendMouseButton(window,0,click,SDL_BUTTON_LEFT);
-        if (click) {
-            int x,y;
-            SDL_GetMouseState(&x,&y);
-            fprintf(stderr,"[pad] click at %d,%d\n",x,y);
-        }
-        previous_click=click;
+    static struct StickAxis stick_x, stick_y;
+    static float fraction_x, fraction_y;
+    static int last_menu;
+    if (!connected || last_menu!=menu) {
+        stick_x=(struct StickAxis){0};
+        stick_y=(struct StickAxis){0};
+        fraction_x=fraction_y=0;
     }
+    last_menu=menu;
     if (connected) {
         if (dt>100) dt=100;
-        static float fraction_x, fraction_y;
-        fraction_x += axis(pad.rightStick.x)*(int)dt*0.007f;
-        fraction_y += axis(pad.rightStick.y)*(int)dt*0.007f;
+        int vx=axis(pad.rightStick.x), vy=axis(pad.rightStick.y);
+        if (menu) {
+            vx=menu_axis(&stick_x,pad.rightStick.x,pad.timestamp);
+            vy=menu_axis(&stick_y,pad.rightStick.y,pad.timestamp);
+            if (pad.buttons & (ORBIS_PAD_BUTTON_LEFT|ORBIS_PAD_BUTTON_RIGHT))
+                vx=38*(!!(pad.buttons&ORBIS_PAD_BUTTON_RIGHT)-!!(pad.buttons&ORBIS_PAD_BUTTON_LEFT));
+            if (pad.buttons & (ORBIS_PAD_BUTTON_UP|ORBIS_PAD_BUTTON_DOWN))
+                vy=38*(!!(pad.buttons&ORBIS_PAD_BUTTON_DOWN)-!!(pad.buttons&ORBIS_PAD_BUTTON_UP));
+        }
+        fraction_x += vx*(int)dt*0.007f;
+        fraction_y += vy*(int)dt*0.007f;
         int dx=fraction_x,dy=fraction_y;
         fraction_x-=dx; fraction_y-=dy;
         if (dx||dy) {
@@ -85,10 +120,28 @@ void ps4_pad_poll(SDL_Window *window) {
                 x=SDL_clamp(x+dx,left,right-1);
                 y=SDL_clamp(y+dy,top,bottom-1);
                 SDL_SendMouseMotion(window,0,0,x,y);
+                static unsigned logged_directions;
+                unsigned direction = dy < 0 ? 1u : dy > 0 ? 2u : 4u;
+                if (!(logged_directions & direction)) {
+                    fprintf(stderr,"[pad] stick %u,%u delta %d,%d pointer %d,%d\n",
+                            (unsigned)pad.rightStick.x,(unsigned)pad.rightStick.y,dx,dy,x,y);
+                    logged_directions |= direction;
+                }
             } else {
                 SDL_SendMouseMotion(window,0,1,dx,dy);
             }
         }
+    }
+    /* SDL attaches the current pointer position to the button event. */
+    int click=!!(keys&ORBIS_PAD_BUTTON_R2) || (cross_is_click && (keys&ORBIS_PAD_BUTTON_CROSS));
+    if (click!=previous_click) {
+        SDL_SendMouseButton(window,0,click,SDL_BUTTON_LEFT);
+        if (click) {
+            int x,y;
+            SDL_GetMouseState(&x,&y);
+            fprintf(stderr,"[pad] click at %d,%d\n",x,y);
+        }
+        previous_click=click;
     }
     previous=keys;
 }

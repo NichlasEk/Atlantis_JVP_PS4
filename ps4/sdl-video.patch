@@ -1,0 +1,221 @@
+--- a/src/video/ps4/SDL_ps4video.h
++++ b/src/video/ps4/SDL_ps4video.h
+@@ -26,11 +26,8 @@
+ #include "../../SDL_internal.h"
+ #include "../SDL_sysvideo.h"
+ 
+-#ifdef OO
+-#include <VideoOut.h>
+-#else
+-#include <video_out.h>
+-#endif
++#include <orbis/VideoOut.h>
++#include <orbis/libkernel.h>
+ 
+ #define VOUT_NUM_BUFFERS 2
+ 
+@@ -39,8 +36,8 @@
+ 	int h_vout;		// VideoOut handle
+ 	uint32_t width, height;
+ 
+-	SceKernelEqueue flipQueue;
+-	SceVideoOutBufferAttribute attr;
++	OrbisKernelEqueue flipQueue;
++	OrbisVideoOutBufferAttribute attr;
+ 
+ 	uint32_t currBuffer;
+ 	uint8_t * addrList[VOUT_NUM_BUFFERS];
+--- a/src/video/ps4/SDL_ps4video.c
++++ b/src/video/ps4/SDL_ps4video.c
+@@ -85,47 +85,48 @@
+ 
+ INLINE static void WaitOnFlip(_THIS) {
+ 	int out = 0;
+-	SceKernelEvent ev;
++	OrbisKernelEvent ev;
+ 	while (IsFlipPending(_this)) {
+-		//assert(SCE_OK == 
++		//assert(0 == 
+ 			sceKernelWaitEqueue(VData->flipQueue, &ev, 1, &out, 0); 
+ 		//);	// assert
+ 	}
+ }
+ #else
+-//INLINE bool GetFlipStatus(_THIS,SceVideoOutFlipStatus *status) {
+-//	return SCE_OK == sceVideoOutGetFlipStatus(Handle(), status);
++//INLINE bool GetFlipStatus(_THIS,OrbisVideoOutFlipStatus *status) {
++//	return 0 == sceVideoOutGetFlipStatus(Handle(), status);
+ //}
+ 
+ // sceVideoOutGetResolutionStatus
+ 
+ INLINE static void WaitOnFlip(_THIS, size_t arg) {
+ 	int out = 0;
+-	SceKernelEvent ev;
+-	SceVideoOutFlipStatus status;
++	OrbisKernelEvent ev;
++	OrbisVideoOutFlipStatus status;
+ 
+ 	while (1) {
+ 		GetFlipStatus(&status);
+ 		if (status.flipArg >= arg)
+ 			return;
+-		if (SCE_OK != sceKernelWaitEqueue(VData->flipQueue, &ev, 1, &out, 0)) {
++		if (0 != sceKernelWaitEqueue(VData->flipQueue, &ev, 1, &out, 0)) {
+ 			printf("ERROR sceKernelWaitEqueue() failed!\n"); return;
+ 		};	// assert
+ 	}
+ }
+ #endif
+ 
+-INLINE static void SubmitFlip(_THIS) //s64 buffer = -1, u64 arg = 0)
++INLINE static int SubmitFlip(_THIS) //s64 buffer = -1, u64 arg = 0)
+ {
+ //	sce::Gnm::flushGarlic();
+ 
+ 	//currBuffer = (buffer == -1) ? currBuffer : buffer;
+-	sceVideoOutSubmitFlip(Handle(_this), VData->currBuffer, SCE_VIDEO_OUT_FLIP_MODE_VSYNC, 0);	// !wantVsync _HSYNC
++	if (sceVideoOutSubmitFlip(Handle(_this), VData->currBuffer, ORBIS_VIDEO_OUT_FLIP_VSYNC, 0) < 0)
++		return SDL_SetError("VideoOut flip failed");	// !wantVsync _HSYNC
+ 	//printf("SubmitFlip() Buffer[%d] %p \n", currBuffer, (u8*)CurrentBuffer());
+ 
+ 	VData->currBuffer = ((VData->currBuffer + 1) % BufferCount(_this));
+ 
+-	WaitOnFlip(_this);
++	return 0;
+ }
+ 
+ 
+@@ -172,13 +173,13 @@
+ 	VData->bufSize = pixelCount * Bpp;
+ 	VData->memSize = alignedSize * VOUT_NUM_BUFFERS;
+ 
+-	int32_t res = SCE_OK;
+-
+-	if (SCE_OK != (res = sceKernelAllocateDirectMemory(0, SCE_KERNEL_MAIN_DMEM_SIZE, VData->memSize, alignTo, SCE_KERNEL_WC_GARLIC, &VData->phyAddr))) {
++	int32_t res = 0;
++
++	if (0 != (res = sceKernelAllocateDirectMemory(0, ORBIS_KERNEL_MAIN_DMEM_SIZE, VData->memSize, alignTo, ORBIS_KERNEL_WC_GARLIC, &VData->phyAddr))) {
+ 		SDL_SetError("sceKernelAllocateDirectMemory() Failed ");	// printf("Error, sceKernelAllocateDirectMemory() Failed with 0x%08X\n", (uint32_t)res);
+ 		return -1;
+ 	}
+-	if (SCE_OK != (res = sceKernelMapDirectMemory((void**)&VData->mapAddr, VData->memSize, SCE_KERNEL_PROT_CPU_RW | SCE_KERNEL_PROT_GPU_RW, 0, VData->phyAddr, alignTo))) {
++	if (0 != (res = sceKernelMapDirectMemory((void**)&VData->mapAddr, VData->memSize, ORBIS_KERNEL_PROT_CPU_RW | ORBIS_KERNEL_PROT_GPU_RW, 0, VData->phyAddr, alignTo))) {
+ 		SDL_SetError("sceKernelMapDirectMemory() Failed ");	// printf("Error, sceKernelMapDirectMemory() Failed with 0x%08X\n", (uint32_t)res);
+ 		return -1;
+ 	}
+@@ -188,7 +189,7 @@
+ 	//	printf("Buffer[%X] %p \n", i, (void*)VData->addrList[i]);
+ 	}
+ 
+-	if (SCE_OK != (res = sceVideoOutRegisterBuffers(VData->h_vout, 0, (void* const*)VData->addrList, VOUT_NUM_BUFFERS, &VData->attr))) {
++	if (0 != (res = sceVideoOutRegisterBuffers(VData->h_vout, 0, (void* const*)VData->addrList, VOUT_NUM_BUFFERS, &VData->attr))) {
+ 		SDL_SetError("sceVideoOutRegisterBuffers() Failed ");	// printf("Error, sceVideoOutRegisterBuffers() Failed with 0x%08X\n", (uint32_t)res);
+ 		FreeFramebuffers(_this);
+ 		return -1;
+@@ -200,9 +201,9 @@
+ static int vout_init(_THIS)
+ {
+ 	int handle = 0;
+-	SceVideoOutResolutionStatus res;
++	OrbisVideoOutResolutionStatus res;
+ 	
+-	handle = sceVideoOutOpen(SCE_USER_SERVICE_USER_ID_SYSTEM, SCE_VIDEO_OUT_BUS_TYPE_MAIN, 0, NULL);
++	handle = sceVideoOutOpen(ORBIS_USER_SERVICE_USER_ID_SYSTEM, ORBIS_VIDEO_OUT_BUS_MAIN, 0, NULL);
+ 	if(handle <= 0) {
+ 		SDL_SetError("sceVideoOutOpen() failed");
+ 		return -1;
+@@ -210,26 +211,27 @@
+ 	setHandle(_this, handle);
+ 
+ 	if (0 == sceVideoOutGetResolutionStatus(handle, &res)) {
+-		VData->width  = res.fullWidth;
+-		VData->height = res.fullHeight;
++		/* Atlantis renders 960 x 720. Let VIDEOOUT scale the final 720p frame. */
++		VData->width  = res.width >= 1280 && res.height >= 720 ? 1280 : res.width;
++		VData->height = res.width >= 1280 && res.height >= 720 ? 720 : res.height;
+ 	}
+ 
+ 	memset(&VData->attr, 0, sizeof(VData->attr));
+ 	VData->attr.width	= VData->width;
+ 	VData->attr.height	= VData->height;
+-	VData->attr.aspectRatio	= SCE_VIDEO_OUT_ASPECT_RATIO_16_9;
+-	VData->attr.pixelFormat	= SCE_VIDEO_OUT_PIXEL_FORMAT_A8B8G8R8_SRGB;
+-	VData->attr.tilingMode	= SCE_VIDEO_OUT_TILING_MODE_LINEAR; // (!tile) ? : 0;		// change to tiled later, GpuMode must be NEO for pro
+-	VData->attr.pitchInPixel= VData->width;
+-
+-
+-	if (SCE_OK != sceKernelCreateEqueue(&VData->flipQueue, "flipQueue") ||
+-		SCE_OK != sceVideoOutAddFlipEvent(VData->flipQueue, handle, NULL)) {
++	VData->attr.aspect	= ORBIS_VIDEO_OUT_ASPECT_RATIO_16_9;
++	VData->attr.format	= ORBIS_VIDEO_OUT_PIXEL_FORMAT_A8B8G8R8_SRGB;
++	VData->attr.tmode	= ORBIS_VIDEO_OUT_TILING_MODE_LINEAR; // (!tile) ? : 0;		// change to tiled later, GpuMode must be NEO for pro
++	VData->attr.pixelPitch= VData->width;
++
++
++	if (0 != sceKernelCreateEqueue(&VData->flipQueue, "flipQueue") ||
++		0 != sceVideoOutAddFlipEvent(VData->flipQueue, handle, NULL)) {
+ 		SDL_SetError("Failed to create/add flip queue\n");
+ 		return -1;
+ 	}
+ 
+-	if (SCE_OK != AllocFramebuffers(_this)) {
++	if (0 != AllocFramebuffers(_this)) {
+ 		SDL_SetError("Failed to AllocFramebuffers!\n");
+ 		return -1;
+ 	}
+@@ -242,6 +244,7 @@
+ 
+ 
+ void vout_term(_THIS) {
++	WaitOnFlip(_this);
+ 	FreeFramebuffers(_this);
+ 	sceVideoOutClose(VData->h_vout);
+ 	VData->h_vout = 0;
+@@ -330,8 +333,8 @@
+ #endif
+ 
+ 	phdata->h_vout = 0;		// VideoOut handle
+-	phdata->width  = 1920;
+-	phdata->height = 1080;	// defaults
++	phdata->width  = 1280;
++	phdata->height = 720;	// defaults
+ 
+     device->driverdata = phdata;
+ 
+@@ -405,7 +408,7 @@
+     SDL_DisplayMode current_mode;
+     SDL_zero(current_mode);
+ 
+-	if (SCE_OK != vout_init(_this))
++	if (0 != vout_init(_this))
+ 		return -1;
+ 
+     current_mode.w = getVideoData(_this)->width;
+@@ -501,7 +504,8 @@
+ 		SDL_SetError("GOT INVALID FB PTR");
+ 		return -1;
+ 	}
+-	memset(pDst, 0, BufferSize(_this));
++	/* The last flip must release the old front buffer before we write it. */
++	WaitOnFlip(_this);
+ 
+ 	/// annoyances ...  calculate actual window coords and clip
+ 
+@@ -515,12 +519,13 @@
+ 	drawW = ((xOffs + drawW) <= videoData->width) ? drawW : (videoData->width - xOffs);
+ 	drawH = ((yOffs + drawH) <= videoData->height)? drawH : (videoData->height- yOffs);
+ 
++	if (drawW != videoData->width || drawH != videoData->height)
++		memset(pDst, 0, BufferSize(_this));
++
+ 	for (uint32_t y = 0; y < drawH; y++)
+ 		memcpy(&pDst[videoData->width * (yOffs+y) + xOffs], &((uint8_t*)surface->pixels)[y*surface->pitch], sizeof(uint32_t)*drawW);	// surface->pitch);
+ 
+-	SubmitFlip(_this);
+-
+-    return 0;
++	return SubmitFlip(_this);
+ }
+ 
+ void PS4_DestroyWindowFramebuffer(_THIS, SDL_Window * window)

@@ -24,6 +24,9 @@ int  hal_init(int width, int height, const char *title, int headless, const char
 void hal_shutdown(void);
 void hal_pointer_coords(int *x, int *y, int to_window);
 void hal_game_size(int *w, int *h);
+#ifdef __ORBIS__
+int hal_draw_menu_pixels(const uint8_t *pixels, int width, int height, int pitch, int bits);
+#endif
 
 /* Input */
 void hal_poll_input(HalInput *out);

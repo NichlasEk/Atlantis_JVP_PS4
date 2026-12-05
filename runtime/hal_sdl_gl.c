@@ -16,9 +16,12 @@
 static SDL_Window   *g_win = NULL;
 #ifdef __ORBIS__
 #include <GL/osmesa.h>
+#include <libswscale/swscale.h>
 static OSMesaContext g_ctx;
 static SDL_Surface *frame;
+static struct SwsContext *menu_scaler;
 void ps4_pad_poll(SDL_Window *window);
+int SDL_SendMouseMotion(SDL_Window *, Uint32, int, int, int);
 #else
 static SDL_GLContext g_ctx = NULL;
 #endif
@@ -171,6 +174,9 @@ int hal_init(int width, int height, const char *title, int headless, const char 
     if (!g_win || !frame || !g_ctx ||
         !OSMesaMakeCurrent(g_ctx, frame->pixels, GL_UNSIGNED_BYTE, g_win_w, g_win_h)) return -1;
     OSMesaPixelStore(OSMESA_Y_UP, 0);
+    int window_w, window_h;
+    SDL_GetWindowSize(g_win, &window_w, &window_h);
+    SDL_SendMouseMotion(g_win, 0, 0, window_w / 2, window_h / 2);
 #else
     SDL_GL_SetAttribute(SDL_GL_CONTEXT_MAJOR_VERSION, 2);
     SDL_GL_SetAttribute(SDL_GL_CONTEXT_MINOR_VERSION, 1);
@@ -221,6 +227,8 @@ int hal_init(int width, int height, const char *title, int headless, const char 
 void hal_shutdown(void) {
     if (g_audio_dev) { SDL_CloseAudioDevice(g_audio_dev); g_audio_dev=0; }
 #ifdef __ORBIS__
+    sws_freeContext(menu_scaler);
+    menu_scaler = NULL;
     if (g_ctx) OSMesaDestroyContext(g_ctx);
     SDL_FreeSurface(frame);
     frame = NULL;
@@ -677,6 +685,24 @@ int hal_blit_to_scene(uint32_t tex_id, int dx, int dy, int sx, int sy,
     return 1;
 }
 
+#ifdef __ORBIS__
+int hal_draw_menu_pixels(const uint8_t *pixels, int width, int height, int pitch, int bits) {
+    if (g_frame_had_3d || !frame || SDL_ShowCursor(SDL_QUERY) != SDL_ENABLE) return 0;
+    SDL_Rect view = game_rect(frame->w, frame->h);
+    enum AVPixelFormat format = bits == 16 ? AV_PIX_FMT_RGB565LE : AV_PIX_FMT_BGRA;
+    menu_scaler = sws_getCachedContext(menu_scaler, width, height, format,
+            view.w, view.h, AV_PIX_FMT_RGBA, SWS_BILINEAR | SWS_FULL_CHR_H_INT,
+            NULL, NULL, NULL);
+    if (!menu_scaler) return 0;
+    glFinish();
+    const uint8_t *src[4] = {pixels};
+    int src_stride[4] = {pitch};
+    uint8_t *dst[4] = {(uint8_t *)frame->pixels + view.y * frame->pitch + view.x * 4};
+    int dst_stride[4] = {frame->pitch};
+    return sws_scale(menu_scaler, src, src_stride, 0, height, dst, dst_stride) == view.h;
+}
+#endif
+
 void hal_draw_backbuffer_2d(uint32_t tex_id) {
     if (g_frame_had_3d || !g_ctx || !tex_id || tex_id >= MAX_HAL_TEXTURES || !g_gl_tex[tex_id]) return;
     draw_surface_rect(tex_id, 0, 0, g_width, g_height, 0, 0, 1, 1, 0);
@@ -700,6 +726,56 @@ static void save_ppm(const char *path) {
     }
     free(rgb);
 }
+
+#ifdef __ORBIS__
+/* The console has no system pointer. Anchor the arrow tip at the same
+ * window position used for clicks, including at the edges. */
+static void draw_menu_pointer(SDL_Surface *display, SDL_Rect view) {
+    static const char *const arrow[] = {
+        "#", "##", "#W#", "#WW#", "#WWW#", "#WWWW#", "#WWWWW#",
+        "#WWWWWW#", "#WWWWWWW#", "#WWWWWWWW#", "#WWWWWWWWW#",
+        "#WWWWWWWWWW#", "#WWWWWW#####", "#WWW#WW#", "#WW# #WW#",
+        "#W#  #WW#", "##    #WW#", "      #WW#", "       ##"
+    };
+    int x, y, window_w, window_h;
+    SDL_GetMouseState(&x, &y);
+    SDL_GetWindowSize(g_win, &window_w, &window_h);
+    if (window_w <= 0 || window_h <= 0) return;
+    x = SDL_clamp((int)((int64_t)x * display->w / window_w), view.x, view.x + view.w - 1);
+    y = SDL_clamp((int)((int64_t)y * display->h / window_h), view.y, view.y + view.h - 1);
+    int scale = SDL_max(1, (view.h + 180) / 360);
+    SDL_Rect old_clip;
+    SDL_GetClipRect(display, &old_clip);
+    SDL_Rect clip;
+    if (!SDL_IntersectRect(&old_clip, &view, &clip)) return;
+    SDL_SetClipRect(display, &clip);
+    Uint32 white = SDL_MapRGB(display->format, 255, 255, 255);
+    Uint32 black = SDL_MapRGB(display->format, 0, 0, 0);
+    for (int row = 0; row < (int)SDL_arraysize(arrow); ++row) {
+        const char *line = arrow[row];
+        for (int i = 0; line[i];) {
+            int start = i++;
+            while (line[i] == line[start]) ++i;
+            if (line[start] == ' ') continue;
+            SDL_Rect span = {x + start * scale, y + row * scale,
+                             (i - start) * scale, scale};
+            SDL_FillRect(display, &span, line[start] == 'W' ? white : black);
+        }
+    }
+    /* Keep a visible hotspot even when the arrow body is clipped. */
+    SDL_Rect tip = {x - scale, y - scale, 2 * scale + 1, 2 * scale + 1};
+    SDL_FillRect(display, &tip, black);
+    tip = (SDL_Rect){x - 1, y - 1, 3, 3};
+    SDL_FillRect(display, &tip, white);
+    SDL_SetClipRect(display, &old_clip);
+    static int reported;
+    if (!reported) {
+        fprintf(stderr, "[cursor] drawn at %d,%d on %dx%d (scale %d)\n",
+                x, y, display->w, display->h, scale);
+        reported = 1;
+    }
+}
+#endif
 
 int hal_present(void) {
     if (!g_ctx) return 0;
@@ -725,6 +801,12 @@ int hal_present(void) {
         glClear(GL_COLOR_BUFFER_BIT);
         glPopAttrib();
     }
+#ifdef __ORBIS__
+    static Uint32 interval_start, present_ms, world_frames;
+    Uint32 present_start=SDL_GetTicks();
+    if (!interval_start) interval_start=present_start;
+    world_frames+=g_frame_had_3d!=0;
+#endif
     g_frame_had_3d = 0;
     if (g_screenshot_path[0] && g_max_frames > 0 && g_frame_count == g_max_frames) {
         save_ppm(g_screenshot_path);
@@ -734,25 +816,8 @@ int hal_present(void) {
     SDL_Surface *display = SDL_GetWindowSurface(g_win);
     if (!display) return 1;
     SDL_Rect destination = game_rect(display->w, display->h);
-    static SDL_Rect last_pointer;
-    if (last_pointer.w) SDL_FillRect(display,&last_pointer,0);
-    last_pointer.w=0;
     if (SDL_BlitScaled(frame, NULL, display, &destination)) return 1;
-    if (SDL_ShowCursor(SDL_QUERY)==SDL_ENABLE) {
-        int x,y;
-        SDL_GetMouseState(&x,&y);
-        last_pointer=(SDL_Rect){x,y,9,16};
-        Uint32 white=SDL_MapRGB(display->format,255,255,255);
-        Uint32 black=SDL_MapRGB(display->format,0,0,0);
-        for (int row=0; row<16; ++row) {
-            SDL_Rect span={x,y+row,1+row/2,1};
-            SDL_FillRect(display,&span,black);
-            if (row>2 && row<15 && span.w>2) {
-                ++span.x; span.w-=2;
-                SDL_FillRect(display,&span,white);
-            }
-        }
-    }
+    if (SDL_ShowCursor(SDL_QUERY)==SDL_ENABLE) draw_menu_pointer(display, destination);
     if (SDL_UpdateWindowSurface(g_win)) return 1;
     /* OSMesa keeps the last image in its buffer across flips. Unpainted
      * portions of the next movie, HUD or menu frame start black. */
@@ -760,6 +825,14 @@ int hal_present(void) {
     glClearColor(0,0,0,1);
     glClear(GL_COLOR_BUFFER_BIT);
     glPopAttrib();
+    Uint32 end=SDL_GetTicks();
+    present_ms+=end-present_start;
+    if (g_frame_count%120==0) {
+        fprintf(stderr,"[cost] 120 frames, %u with 3D: %u ms elapsed, %u ms presenting\n",
+                world_frames,end-interval_start,present_ms);
+        interval_start=end;
+        present_ms=world_frames=0;
+    }
 #else
     SDL_GL_SwapWindow(g_win);
 #endif

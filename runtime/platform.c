@@ -148,7 +148,16 @@ int user_call(RecompCpu *cpu, const char *name) {
         hal_pointer_coords(&x, &y, 1);
 #ifdef __ORBIS__
         extern int SDL_SendMouseMotion(SDL_Window *, Uint32, int, int, int);
-        if (window && cursor_count>=0) SDL_SendMouseMotion(window,0,0,x,y);
+        if (window && cursor_count>=0) {
+            int old_x, old_y;
+            static unsigned jumps;
+            SDL_GetMouseState(&old_x,&old_y);
+            if ((abs(y-old_y)>32 || abs(x-old_x)>32) && jumps<12) {
+                ++jumps;
+                fprintf(stderr,"[cursor] game warp %d,%d to %d,%d\n",old_x,old_y,x,y);
+            }
+            SDL_SendMouseMotion(window,0,0,x,y);
+        }
 #else
         if (window && !SDL_GetRelativeMouseMode()) SDL_WarpMouseInWindow(window, x, y);
 #endif

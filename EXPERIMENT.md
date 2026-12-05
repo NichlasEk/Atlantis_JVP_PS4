@@ -97,3 +97,35 @@ I en PipeWire-inspelning av samma 14,55 sekunder av Disney-loggan gav paket 0.04
 PS4-bygget beräknar texturfärgens fyra kanaler parallellt och återanvänder sökvägar för skrivskyddade skivfiler. Mellan öppningen av intro.dat och skrivningen av intro.sav sjönk antalet katalogöppningar från 3 789 till 811. I Baslägret med samma sparfil, kamera och 960 × 720 renderade pixlar gick de sista åtta sekunderna i respektive mätning från 67 till 70 presenterade bilder, alltså ungefär 8,4 till 8,8 FPS i shadPS4.
 
 Paketets SHA-256 är `db635733118b58501ebce8420231e0164ed0faca3f115261c24f718bfa67bcab`. Det uppackade paketet startade i shadPS4. Linux-bygget passerade åtta CTest-tester och öppnade båda Bink-filmerna och svenska huvudmenyn i ett native Wayland-fönster med RTX 4090 och PipeWire. Ett separat försök med mjukvarurendering i en isolerad testsession kraschade i Mesa vid första bildväxlingen. Fysisk PS4 återstår.
+
+## Menypekaren på PS4 i 0.07
+
+Den installerade versionen på fysisk PS4 hade samma SHA-256 som paket 0.06. Konsolens `/data/AtlantisJVP/runtime.log` visade att båda filmerna avslutades och att presentationen därefter fortsatte till bild 240. Den versionen loggade ingen pekarposition. I shadPS4 startade samma paket med pekaren vid (0, 0), i den svarta kanten utanför menyn.
+
+I 0.07 startar pekaren i mitten. Pilen har svart kontur och vit fyllning och skalas med visningsytans höjd. I huvudmenyn i shadPS4 syntes spetsen vid (640, 360) på en yta om 1280 × 720. Via handkontrollsmappningen flyttades den till Nytt spel och ett kryss registrerades vid (556, 229). Svårighetsmenyn öppnades. Bilden ligger i `build/ps4/check/hardware/007-start.png`. Den nya versionen loggar första ritningen, första spakrörelsen i menyn och klick. Pilen på TV:n återstår att bekräfta.
+
+## Menypekarens rörelse och svarstid i 0.08
+
+På fysisk PS4 i 0.07 såg spelaren pilen och kunde flytta den både uppåt och nedåt. Den lokala och den installerade paketfilen hade samma SHA-256. Konsolens logg visade 1920 × 1080 och 24,024 sekunder mellan menybild 240 och 360, cirka 5,0 FPS. Den registrerade första spakrörelsen var horisontell. Orsaken till spelarens upplevelse av Y-led kunde därför inte utläsas ur den inspelningen.
+
+Vid samma utstorlek i shadPS4 låg pilspetsen över den markerade raden på Nytt spel, Ladda ett spel och Alternativ. Ett tryck på kryss öppnade svårighetsvalet. 0.08 skalar den färdigritade 2D-menyn direkt från systemminnet och uppdaterar muspositionen före klick från samma handkontrollsavläsning. I två åttasekundersmätningar med fast huvudmeny ökade bildfrekvensen från 14,0 i 0.07 till 20,0 i 0.08. I pakettestet gav nedåt och uppåt råa Y-värden på 255 respektive 0, och musrörelsen hade motsvarande tecken. Den nya konsolloggen registrerar första rörelsen i var riktning. Paket 0.08 lästes tillbaka från FTP med SHA-256 `aff4a55d0ebf490e6cc84d6b1e4b304f681e3529b62134901ae8e2425108d330`.
+
+På fysisk PS4 bekräftade spelaren att 0.08 gick vidare från ”Island 1901” efter en väntan. Det installerade paketets SHA-256 matchade FTP-leveransen. I tre avläsningar av runtime.log fortsatte bildräknaren från 480 till 600 och 720. Mellan bild 600 och 720 laddades clientfx.fxd och ljudkanaler återupptogs. Intervallet tog 26,731 sekunder, cirka 4,5 presenterade bilder per sekund. Loggen tidsätter inte själva skyltens början eller slut.
+
+## PS4-menypekare och bildkostnad i 0.09
+
+På den fysiska konsolen tog bild 840 till 960 i 0.08 27,314 sekunder, cirka 4,4 FPS. Loggen innehöll rörelse i båda riktningarna men fångade inget helt förlopp med spaken nedtryckt. I shadPS4 nådde fyra fulla utslag växelvis nederkanten och överkanten utan att Y-koordinaten vände. Däremot spegelvände 0.08 själva pilen när den kom nära en kant. 0.09 klipper pilen vid kanten och visar spetsen vid klickpunkten. Ett direkt hopp mellan motsatta spakändlägen i menyn måste bekräftas av en andra tidsstämplad handkontrollrapport. Styrkorset flyttar menypekaren långsamt. Ett separat test täckte enstaka felprov, upprepade tidsstämplar och avsiktliga riktningsbyten åt båda håll.
+
+I Baslägret på 0.08 var den vanligaste funktionen i huvudtrådens CPU-profil Mesas perspektivkorrigerade texturrasterisering. 0.09 interpolerar två texelrader samtidigt med SSE2. En miljon fyrkanaliga stickprov gav samma värden som den skalära referensen. Vid en 1080p-TV registrerar SDL nu 1280 × 720 hos VideoOut. Spelet ritar fortfarande en centrerad 4:3-bild i 960 × 720. SDL kan lämna över en färdig bild medan spelet arbetar med nästa och väntar innan nästa skrivning i en återanvänd bildbuffert. Konsolloggens nya rader med `[cost]` mäter antalet 3D-bilder och hur mycket av varje 120-bildersintervall som går till presentation.
+
+I ett isolerat shadPS4-fönster med samma TV-inställning och samma sparfil ökade huvudmenyn från 19,98 till 36,26 FPS. Från fast kamera i Baslägret gav åtta sekunder med CPU-sampling 8,41 respektive 10,61 FPS. Följande åtta sekunder utan sampling gav 67 respektive 85 presenterade bilder (8,37 och 10,62 FPS). Båda byggenas bilder från den positionen finns i `build/ps4/check/perf009/compare.jpg`. Vid fyra fulla spakutslag i 0.09 nådde Y växelvis 719 och 0 utan uppmätt bakåtrörelse. Styrkorset provades också i båda riktningarna. Den fysiska handkontrollens intermittenta fel återstår att prova med den nya versionen.
+
+OpenOrbis-paketet validerades, packades upp och kördes i shadPS4. Linux-bygget passerade åtta av åtta CTest-tester. Hela paketet lästes tillbaka från `/data/pkg/Atlantis-JVP-PS4-0.09-local.pkg` på FTP 242 med SHA-256 `34cd57af0e6445de48611f64ad5b4603f40988c672b560c7da15183c86f3485e`. Föregående paket 0.08 finns kvar för jämförelsen på fysisk PS4.
+
+## 0.10 slim med externa spelresurser
+
+Slim-paketet är 55 312 384 byte, jämfört med 920 977 408 byte för 0.09. Alla 1 298 resursfiler (807 731 530 byte) matchade motsvarigheterna i det uppackade 0.09-paketet. Konsolens FTP gav samma innehåll vid full återläsning av varje fil före publicering under `/data/AtlantisJVP-assets-v1`. Den skrivbara spelkatalogen låg kvar på sin tidigare plats. ShadPS4 öppnade de två Bink-filmerna och laddade Baslägret från en befintlig sparfil. Efter byte till strömbaserad längdmätning för CD-avbilden lästes 155 561 280 byte CD-ljud in från den externa BIN-filen.
+
+Vi mätte samma sparfil och kameravy i shadPS4. Med 0.09 fick vi 38,3 FPS i huvudmenyn och 267 bilder under 24 sekunder i Baslägret. Med 0.10 slim fick vi 59,6 FPS i menyn och 325 bilder under 24 sekunder i Baslägret, cirka 13,5 FPS. Båda byggena ritade 3D i 960 × 720. Ett mellanbygge utan återanvändning av källtexlar och med tidigare perspektivdivision gav 273 bilder. Rasteriseringen är fortfarande största posten i CPU-profilen. Lokala körloggar, CPU-profiler och jämförelsebilder finns i `build/ps4/check/perf010/`.
+
+OpenOrbis validerade det levererade paketet. Åtta Linux-tester passerade. FTP-återläsningen av `/data/pkg/Atlantis-JVP-PS4-0.10-slim.pkg` gav SHA-256 `3bdd668a7e23fe724bb4937e5e438eba3a123c108fb444913cdecdef7e709ba2`. Instruktioner för det fysiska provet finns i [handoffen till Neon](HANDOFF-NEON.md).

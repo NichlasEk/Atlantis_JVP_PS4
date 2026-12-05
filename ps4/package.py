@@ -1,5 +1,6 @@
 """Build the private PS4 test package from an extracted Atlantis disc."""
 import argparse
+import filecmp
 import os
 from pathlib import Path
 import shutil
@@ -7,11 +8,11 @@ import subprocess
 import tempfile
 import xml.etree.ElementTree as ET
 
-from PIL import Image, ImageDraw, ImageFont
-
 root = Path(__file__).resolve().parents[1]
 parser = argparse.ArgumentParser(description=__doc__)
 parser.add_argument("build_dir", type=Path)
+parser.add_argument("--external-data", action="store_true",
+                    help="stage game, images and media separately for /data/AtlantisJVP-assets-v1")
 args = parser.parse_args()
 build = args.build_dir.resolve()
 os.environ.setdefault("DOTNET_BUNDLE_EXTRACT_BASE_DIR", str(build/"pkgtool-cache"))
@@ -24,38 +25,53 @@ data = root / "data"
 game = data / "installed/Atlantis"
 cache = (build/"CMakeCache.txt").read_text().splitlines()
 images = Path(next(line.split("=", 1)[1] for line in cache if line.startswith("gen:PATH=")))
-version = "0.05"
-destination = build/f"Atlantis-JVP-PS4-{version}-local.pkg"
+version = "0.10"
+variant = "slim" if args.external_data else "local"
+destination = build/f"Atlantis-JVP-PS4-{version}-{variant}.pkg"
 
 def run(*cmd, cwd):
     subprocess.run(list(map(str, cmd)), cwd=cwd, check=True)
 
+def disc_files():
+    for clip in ("DI_Logo.bik", "AtlantisIntro.bik", "atlantis trailer.bik", "credit_list.bik"):
+        if not (game/"Movies"/clip).is_file():
+            raise SystemExit(f"Missing disc movie: {clip}")
+    for path in game.rglob("*"):
+        if path.is_file():
+            yield Path("game") / path.relative_to(game), path
+    for name in ("lithtech.exe","client.dll","cshell.dll","object.lto","d3d.ren","server.dll","ltmsg.dll","CRes.dll","SRes.dll","clientfx.fxd"):
+        yield Path("images") / (name+".img"), images / (name+".img")
+    for suffix in ("bin","cue"):
+        name = "Atlantis."+suffix
+        yield Path("media") / name, data/name
+
 with tempfile.TemporaryDirectory(dir=build, prefix="pkg-") as work:
     app = Path(work)
-    def stage(src, target):
-        path = app / target
+    def stage(src, target, folder=app):
+        path = folder / target
         path.parent.mkdir(parents=True, exist_ok=True)
         shutil.copyfile(src, path)
     stage(build/"eboot.bin", "eboot.bin")
     stage(Path("/usr/share/fonts/liberation/LiberationSans-Regular.ttf"),"fonts/LiberationSans-Regular.ttf")
     stage(Path("/usr/share/licenses/ttf-liberation/LICENSE"),"fonts/LiberationSans-LICENSE.txt")
-    for p in game.rglob("*"):
-        if p.is_file():
-            stage(p, Path("game") / p.relative_to(game))
-    for clip in ("DI_Logo.bik", "AtlantisIntro.bik", "atlantis trailer.bik", "credit_list.bik"):
-        stage(game/"Movies"/clip, Path("game/Movies")/clip)
-    for name in ("lithtech.exe","client.dll","cshell.dll","object.lto","d3d.ren","server.dll","ltmsg.dll","CRes.dll","SRes.dll","clientfx.fxd"):
-        stage(images/(name+".img"), "images/"+name+".img")
-    for suffix in ("bin","cue"):
-        stage(data/("Atlantis."+suffix), "media/Atlantis."+suffix)
+    external = build / "AtlantisJVP-assets-v1"
+    sources = dict(disc_files())
+    if args.external_data and external.exists():
+        existing = {p.relative_to(external) for p in external.rglob("*") if p.is_file()}
+        if sources.keys() != existing or any(not filecmp.cmp(src, external/p, shallow=False) for p,src in sources.items()):
+            raise SystemExit(f"External data differs from this build: {external}")
+    else:
+        folder = app / "external" if args.external_data else app
+        for path, src in sources.items():
+            stage(src, path, folder)
+        if args.external_data:
+            folder.rename(external)
+    if args.external_data:
+        print(f"External files: {external}", flush=True)
     for name in ("libc.prx","libSceFios2.prx"):
         stage(sdk/"samples/graphics/sce_module"/name, "sce_module/"+name)
     stage(sdk/"samples/SDL2/sce_sys/about/right.sprx", "sce_sys/about/right.sprx")
-    icon = Image.new("RGB",(512,512),(10,32,49))
-    painter = ImageDraw.Draw(icon)
-    font = ImageFont.truetype(str(game/"myproj/Interface/menus/Atlantis.TTF"),82)
-    painter.text((256,256),"Atlantis",font=font,fill=(229,205,139),anchor="mm")
-    icon.save(app/"sce_sys/icon0.png")
+    stage(root/"ps4/sce_sys/icon0.png", "sce_sys/icon0.png")
     sfo = "sce_sys/param.sfo"
     run(pkg,"sfo_new",sfo,cwd=app)
     for key,kind,length,value in [
