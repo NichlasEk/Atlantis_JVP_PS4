@@ -1,0 +1,35 @@
+--- a/src/mesa/swrast/s_triangle.c
++++ b/src/mesa/swrast/s_triangle.c
+@@ -231,6 +231,9 @@
+ 
+ #if CHAN_TYPE != GL_FLOAT
+ 
++typedef unsigned char rgba8 __attribute__((ext_vector_type(4), aligned(1), may_alias));
++typedef int rgba32 __attribute__((ext_vector_type(4)));
++
+ struct affine_info
+ {
+    GLenum filter;
+@@ -289,11 +292,17 @@
+ 
+ #define NEAREST_RGBA  COPY_CHAN4(sample, tex00)
+ 
+-#define LINEAR_RGBA							\
+-   sample[RCOMP] = ilerp_2d(sf, tf, tex00[0], tex01[0], tex10[0], tex11[0]);\
+-   sample[GCOMP] = ilerp_2d(sf, tf, tex00[1], tex01[1], tex10[1], tex11[1]);\
+-   sample[BCOMP] = ilerp_2d(sf, tf, tex00[2], tex01[2], tex10[2], tex11[2]);\
+-   sample[ACOMP] = ilerp_2d(sf, tf, tex00[3], tex01[3], tex10[3], tex11[3])
++/* Interpolate RGBA together with the same signed fixed-point rounding
++ * used by ilerp_2d. Four-byte loads also work on unaligned texels. */
++#define READ_RGBA(ptr) __builtin_convertvector(*(const rgba8 *)(ptr), rgba32)
++#define LINEAR_RGBA do {                                                \
++   rgba32 top = READ_RGBA(tex00), bottom = READ_RGBA(tex10);            \
++   top += (sf * (READ_RGBA(tex01) - top)) >> FIXED_SHIFT;               \
++   bottom += (sf * (READ_RGBA(tex11) - bottom)) >> FIXED_SHIFT;         \
++   rgba8 value = __builtin_convertvector(top +                          \
++                  ((tf * (bottom - top)) >> FIXED_SHIFT), rgba8);       \
++   __builtin_memcpy(sample, &value, sizeof(value));                     \
++} while (0)
+ 
+ #define MODULATE							  \
+    dest[RCOMP] = span->red   * (sample[RCOMP] + 1u) >> (FIXED_SHIFT + 8); \
