@@ -1168,7 +1168,7 @@ def lift_instruction(ins, func_addrs, local_labels, switch_targets, iat, unimpl_
 # ---------------------------------------------------------------------------
 # Whole-binary discovery & code generation
 # ---------------------------------------------------------------------------
-def discover_and_lift(pe_specs, out_dir: Path, num_chunks: int = 16):
+def discover_and_lift(pe_specs, out_dir: Path, num_chunks: int = 16, progress=None):
     t0 = time.time()
     pes = [load_pe(path, ov_base) for (path, ov_base) in pe_specs]
     code_ranges = []
@@ -1227,6 +1227,8 @@ def discover_and_lift(pe_specs, out_dir: Path, num_chunks: int = 16):
             if exp_va not in funcs:
                 funcs.add(exp_va)
                 queue.append(exp_va)
+    if progress:
+        progress("scan", 0, 0, "")
     visited_global = set()
     switch_targets = {}  # jmp_addr -> list of targets
     code_ptrs = set()
@@ -1261,6 +1263,8 @@ def discover_and_lift(pe_specs, out_dir: Path, num_chunks: int = 16):
                 if ins is None:
                     break
                 visited_global.add(pc)
+                if progress and len(visited_global) % 4096 == 0:
+                    progress("scan", len(visited_global), 0, start_pe["name"] if start_pe else "")
                 mnem = ins.mnemonic
                 ops = ins.operands
 
@@ -1391,7 +1395,9 @@ def discover_and_lift(pe_specs, out_dir: Path, num_chunks: int = 16):
         if b0 == 0xC3: return True
         return False
 
-    for p in pes:
+    for index, p in enumerate(pes):
+        if progress:
+            progress("references", index, len(pes), p["name"])
         for name, va, raw_size, is_code in p["sections"]:
             if is_code or name == ".rsrc":
                 continue
@@ -1477,7 +1483,10 @@ def discover_and_lift(pe_specs, out_dir: Path, num_chunks: int = 16):
     unimpl_counts = collections.Counter()
 
     func_bodies = []  # (addr, code_str)
-    for faddr in sorted_funcs:
+    for completed, faddr in enumerate(sorted_funcs):
+        if progress and completed % 128 == 0:
+            owner = find_pe(faddr)
+            progress("functions", completed, len(sorted_funcs), owner["name"] if owner else "")
         # Collect local instructions reachable from faddr without crossing into another function start
         local_ins = {}
         local_labels = set([faddr])
@@ -1562,6 +1571,9 @@ def discover_and_lift(pe_specs, out_dir: Path, num_chunks: int = 16):
             for _, body in sub:
                 f.write(body)
                 f.write("\n\n")
+
+        if progress and (ci + 1) % 8 == 0:
+            progress("write", ci + 1, num_chunks, "")
 
     # Write dispatch.c
     with open(out_dir / "dispatch.c", "w") as f:

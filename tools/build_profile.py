@@ -38,11 +38,17 @@ def generate(out):
             shutil.copytree(ROOT / "data/installed/Atlantis", tree)
             if not play.exists():
                 tree.rename(play)
+    generate_from(ROOT / "data/installed/Atlantis", out)
+
+
+def generate_from(game, out, progress=None):
     specs = []
     ranges = []
     modules, imports, shells, symbols = [], [], [], []
-    for name, base, expected in MODULES:
-        path = ROOT / "data/installed/Atlantis" / name
+    for index, (name, base, expected) in enumerate(MODULES):
+        if progress:
+            progress("module", index, len(MODULES), name)
+        path = game / name
         if hashlib.sha256(path.read_bytes()).hexdigest() != expected:
             raise ValueError(f"Unknown module: {name}")
         specs.append((path, base))
@@ -67,7 +73,7 @@ def generate(out):
             prefix = "GetServerShell" if name.endswith(".lto") else "GetClientShell"
             shells.append(f'{{"{path.name}", {exports[prefix + "Version"]}u, '
                           f'{exports[prefix + "Functions"]}u, {pe["base"]}u, {pe["size"]}u}}')
-    discover_and_lift(specs, out, 64)
+    discover_and_lift(specs, out, 64, progress=progress)
     with (out / "profile.h").open("w") as header:
         print(f"static const uint32_t engine_entry = {entry}u;", file=header)
         for decl, items in [("Module modules", modules), ("Shell shells", shells), ("Export exports", symbols),

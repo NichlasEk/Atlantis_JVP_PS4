@@ -1,6 +1,6 @@
 # Atlantis JVP PS4 – handoff till Neon
 
-**Repo och gren** `NichlasEk/Atlantis_JVP_PS4`, `main`. Den testade arbetskopian ligger i `/run/media/nichlas/Liteon500MB/Atlantis_JVP_PS4`. Portkoden för testpaketen 0.06–0.10, ikonen och SDL-patchen ingår i repot. Skivavbilder, lyft spelkod, externa resurser och PKG-filer ligger lokalt i de ignorerade katalogerna `data/` och `build/`.
+**Repo och gren** `NichlasEk/Atlantis_JVP_PS4`, `main`. Portkoden för testpaketen 0.06–0.10, ikonen och SDL-patchen ingår i repot. Skivavbilder, lyft spelkod, externa resurser och PKG-filer ligger lokalt i de ignorerade katalogerna `data/` och `build/`.
 
 ## Vilket paket ska testas?
 
@@ -58,5 +58,5 @@ Den validerade PKG-filen är 55 312 384 byte (52,75 MiB). SHA-256 efter full FTP
 
 1. Installera slim-paketet och starta spelet. Kontrollera båda filmerna och flytta menypekaren från mitten hela vägen ned med höger spak. Anteckna om den vänder före kanten.
 2. Starta fartygsintrot. Anteckna väntan vid ”Island 1901”, när 3D blir synligt och om ljudet hackar. Ladda sedan Baslägret och stå stilla med samma kamera i minst 30 sekunder.
-3. Hämta `/data/AtlantisJVP/runtime.log` från `192.168.32.242:2121` före nästa start. Använd två hela `[cost]`-intervall med 120 av 120 3D-bilder. FPS är 120 000 dividerat med intervallets millisekunder. Raden innehåller även sammanlagd presentationstid. `[pad]` och `[cursor]` kan skilja ett spakutslag från att spelet flyttat pekaren.
+3. Hämta `/data/AtlantisJVP/runtime.log` via testkonsolens FTP före nästa start. Använd två hela `[cost]`-intervall med 120 av 120 3D-bilder. FPS är 120 000 dividerat med intervallets millisekunder. Raden innehåller även sammanlagd presentationstid. `[pad]` och `[cursor]` kan skilja ett spakutslag från att spelet flyttat pekaren.
 4. Vid fortsatt låg 3D-prestanda, profilera samma sparfil i Baslägret. Börja med `persp_textured_triangle`, den dominerande funktionen i 0.09. Kontrollera bild, HUD, dimma och strandfiguren efter nästa renderingsändring.

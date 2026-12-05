@@ -1,0 +1,18 @@
+Atlantis EutherPort installer
+Project: https://github.com/NichlasEk/Atlantis_JVP_PS4
+
+Sounding Line was composed for this installer. Its original sample and pattern
+generator is eutherport/assets/compose.py. The browser recording is a Vorbis
+render of that same four-channel module. The underwater observatory artwork
+was generated for this installer.
+
+Browser toolchain: binji/wasm-clang, LLVM, CPython for WASI,
+@bjorn3/browser_wasi_shim, OpenOrbis create-fself.
+PS4 runtime: OpenOrbis, EutherPort OrbisRecompProvisioner,
+Mesa 6.5.3 OSMesa, SDL-PS4, SDL2_ttf, FreeType, libpng, zlib, bzip2
+and FFmpeg (libavutil 57.17.100, LGPL v2.1 or later).
+The game package recipe contains Liberation Sans with its license.
+
+Build scripts, patches and dependency selection are in eutherport/ and ps4/.
+Only the installer is intended for sharing. The BIN/CUE, extracted files and
+the assembled Atlantis game package on the player's console are private.

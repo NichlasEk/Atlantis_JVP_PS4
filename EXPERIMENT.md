@@ -120,7 +120,7 @@ I Baslägret på 0.08 var den vanligaste funktionen i huvudtrådens CPU-profil M
 
 I ett isolerat shadPS4-fönster med samma TV-inställning och samma sparfil ökade huvudmenyn från 19,98 till 36,26 FPS. Från fast kamera i Baslägret gav åtta sekunder med CPU-sampling 8,41 respektive 10,61 FPS. Följande åtta sekunder utan sampling gav 67 respektive 85 presenterade bilder (8,37 och 10,62 FPS). Båda byggenas bilder från den positionen finns i `build/ps4/check/perf009/compare.jpg`. Vid fyra fulla spakutslag i 0.09 nådde Y växelvis 719 och 0 utan uppmätt bakåtrörelse. Styrkorset provades också i båda riktningarna. Den fysiska handkontrollens intermittenta fel återstår att prova med den nya versionen.
 
-OpenOrbis-paketet validerades, packades upp och kördes i shadPS4. Linux-bygget passerade åtta av åtta CTest-tester. Hela paketet lästes tillbaka från `/data/pkg/Atlantis-JVP-PS4-0.09-local.pkg` på FTP 242 med SHA-256 `34cd57af0e6445de48611f64ad5b4603f40988c672b560c7da15183c86f3485e`. Föregående paket 0.08 finns kvar för jämförelsen på fysisk PS4.
+OpenOrbis-paketet validerades, packades upp och kördes i shadPS4. Linux-bygget passerade åtta av åtta CTest-tester. Hela paketet lästes tillbaka från `/data/pkg/Atlantis-JVP-PS4-0.09-local.pkg` på testkonsolens FTP med SHA-256 `34cd57af0e6445de48611f64ad5b4603f40988c672b560c7da15183c86f3485e`. Föregående paket 0.08 finns kvar för jämförelsen på fysisk PS4.
 
 ## 0.10 slim med externa spelresurser
 
@@ -129,3 +129,17 @@ Slim-paketet är 55 312 384 byte, jämfört med 920 977 408 byte för 0.09. Alla
 Vi mätte samma sparfil och kameravy i shadPS4. Med 0.09 fick vi 38,3 FPS i huvudmenyn och 267 bilder under 24 sekunder i Baslägret. Med 0.10 slim fick vi 59,6 FPS i menyn och 325 bilder under 24 sekunder i Baslägret, cirka 13,5 FPS. Båda byggena ritade 3D i 960 × 720. Ett mellanbygge utan återanvändning av källtexlar och med tidigare perspektivdivision gav 273 bilder. Rasteriseringen är fortfarande största posten i CPU-profilen. Lokala körloggar, CPU-profiler och jämförelsebilder finns i `build/ps4/check/perf010/`.
 
 OpenOrbis validerade det levererade paketet. Åtta Linux-tester passerade. FTP-återläsningen av `/data/pkg/Atlantis-JVP-PS4-0.10-slim.pkg` gav SHA-256 `3bdd668a7e23fe724bb4937e5e438eba3a123c108fb444913cdecdef7e709ba2`. Instruktioner för det fysiska provet finns i [handoffen till Neon](HANDOFF-NEON.md).
+
+## Atlantis EutherPort Installer 0.01 för spelversion 0.12
+
+En ren installation i Firefox läste den svenska skivans BIN/CUE. Python/WASM lyfte tio moduler. De genererade C-enheterna och spelavbilderna jämfördes med Linux-lyftaren. WASM-Clang byggde 66 objekt som verifierades mot SHA-256 före länkning. Installern verifierade 1 298 filer, totalt 807 731 530 byte. Skivextraktorn gav även rätt SHA-256 för samtliga 1 286 installerade originalfiler i Node.js. Ett ZIP-test kombinerade en lagrad BIN och en deflaterad CUE.
+
+Värdinstallern och PS4-installern i shadPS4 monterade samma privata spelpaket om 47 579 136 byte, SHA-256 `84ef0c4e4f771dfbbe27497f60be15fc805c4b6ca6c0b030e9e8996e6a7fca60`. OpenOrbis validerade det. En start av paketet öppnade de två Bink-filmerna och läste svenska huvudmenyn. Installern avvisade felaktig filhash, en okänd filsökväg och ett försök att montera spelpaketet före resursöverföringen. Linux-testsviten passerade 8/8.
+
+TV-bildens QR-kod avkodades till installerns adress. Web Audio rapporterade stereoaktivitet i frekvensanalysen, och en separat inspelning av emulatorns ljudström visade musik, tystnad efter Triangel och musik efter återaktivering. *Sounding Line* är 66 sekunder lång. Installerns lokala testbilder och körloggar ligger under `build/eutherport/test/`. Hårdvaruprovet med den här installerutgåvan återstår.
+
+Slutkandidaten kördes från sitt uppackade PKG i en ny shadPS4-profil. Firefox läste originalskivan och använde sin verifierade objektcache. Full återläsning av alla 1 298 resurser och jämförelse av det monterade spelpaketet lyckades. Installern om 60 030 976 byte ligger på testkonsolens FTP under `/data/pkg/Atlantis-EutherPort-Installer-0.01.pkg`. SHA-256 vid full FTP-återläsning var `95a6ced0bd46d734329b7262c3a2bd5cc061aa5871c0daa02f25c55e10ff4028`.
+
+## EutherPort Installer 0.02 – synlig byggstatus
+
+Firefox visade kodanalysens instruktionsräknare och aktiv modul under den synkrona WASM-körningen. När analysen hade identifierat 18 471 funktioner visades antalet färdigöversatta mot denna totalsumma. Med tom objektcache genererade samma körning ett spelpaket som var byte-identiskt med referenspaketet för 0.12. Den uppdaterade installern validerades med OpenOrbis och lästes tillbaka från testkonsolens FTP som `/data/pkg/Atlantis-EutherPort-Installer-0.02.pkg`, SHA-256 `56aa2e43fe6fe3dd75777d52b4940fc8865e85bf8c870a7b61549b68d6733a3e`.

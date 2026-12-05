@@ -1,6 +1,14 @@
 # Atlantis – Jakten på väktarens bok
 
-Målet är att statiskt rekompilera den svenska PC-utgåvan till ett spelbart Linux-program och sedan använda samma spelkod på PS4. Linux-bygget spelar Disney-loggan och introfilmen från skivan innan originalets svenska huvudmeny öppnas. Tryck **mellanslag** för att hoppa över den film som visas. **Nytt spel** öppnar valet mellan Lätt, Medel och Svårt. På Medel följer den svenska uppdragstexten och Fortsätt spela öppnar en renderad 3D-introduktion. Fönstret använder native Wayland och spelets stereoljud går till PipeWire. I Baslägret går du framåt och bakåt med **↑ och ↓** och i sidled med **← och →**. Rör musen åt vänster eller höger för att vända dig och uppåt eller nedåt för att titta. Öppna menyn med **Esc** för att släppa muspekaren. Originalets hopptangent är **0 på det numeriska tangentbordet**.
+Port av den svenska PC-utgåvan till PS4 och Linux genom statisk rekompilering. För PS4 bygger EutherPort-installern spelversion **0.12** från din egen skiva.
+
+## Installera på PS4
+
+1. Ladda ner och installera **Atlantis-EutherPort-Installer-0.02.pkg** på en PS4 med Package Installer. [Hämta installern från GitHub Releases](https://github.com/NichlasEk/Atlantis_JVP_PS4/releases/tag/v0.02)
+2. Starta EutherPort. Skanna QR-koden på TV:n eller öppna adressen i Firefox på en dator i samma nätverk. Välj både BIN och CUE från den svenska 14-spårsskivan.
+3. Låt fliken vara öppen tills TV:n visar **Spelpaketet är klart**. Öppna Package Installer, installera `/data/pkg/Atlantis-JVP-0.12.pkg` och starta Atlantis.
+
+Statusraden visar vilken spelmodul som bearbetas och hur många funktioner som har översatts. [Installationsguide och bygginstruktioner](eutherport/README.md)
 
 ## Kör på Linux
 
@@ -20,9 +28,11 @@ ctest --test-dir build/optimized --output-on-failure
 ./build/optimized/atlantis-host --play
 ```
 
+Tryck **mellanslag** för att hoppa över en film. I Baslägret går du med piltangenterna, vänder dig med musen och hoppar med **0 på det numeriska tangentbordet**. Tryck **Esc** för att släppa muspekaren.
+
 Med en lokalt byggd unshield kan du ange `--unshield /sökväg/till/unshield`. Har du en äldre extraktion kan `python3 tools/prepare_disc.py --movies-only` lägga till skivans filmer. Spelets skrivbara installation ligger i `data/play/`.
 
-## Vad ska porteras?
+## Skivans innehåll och portens delar
 
 Skivan har ett MODE1/2352-dataspår och 13 CD-ljudspår. Dataspårets rotprogram innehåller NeoBook. Det installerade spelets `runme.bat` startar LithTech med `-rez myproj` och `+renderdll d3d.ren`. Det ger oss följande arbetsfördelning.
 
@@ -40,9 +50,9 @@ Skivan har ett MODE1/2352-dataspår och 13 CD-ljudspår. Dataspårets rotprogram
 2. **Motor till meny – verifierat.** Originalets svenska huvudmeny syns. Ett musklick på Nytt spel öppnar svårighetsvalet och Medel startar originalets lokala server och banladdning. Ett separat PipeWire-test fångade spelets stereoljud.
 3. **Spelbart på Linux.** Spela från menyn till Baslägret (`grotto`), rör spelaren med normal hastighet, interagera med ett objekt och kontrollera ljud. Följ sedan banövergång och progression genom Dalen, Fästningen och Boken. Prova omstart och spelets sparande där det används. Dokumentera utfallet från faktisk spelning. Skivan listar också två flerspelarbanor som behöver egna funktionstester.
 4. **Samma sekvens på PS4.** Bygg de verifierade spelmodulerna med OpenOrbis och koppla plattformsanropen till PS4. Kontrollera meny, rörelse, interaktion och ljud med DualShock 4 på fysisk konsol. Redovisa shadPS4-körningen separat.
-5. **EutherPort-installation från egen skiva.** Låt spelaren välja BIN/CUE i installationsgränssnittet. Extrahera, lyft, kompilera och paketera lokalt. Jämför de genererade modulernas och spelpaketets innehåll med referensbygget innan en ren installation provas på PS4.
+5. **EutherPort-installation från egen skiva.** Firefox byggde spelpaketet från svensk BIN/CUE. Installern verifierade 1 298 filer och det färdiga paketet matchade referensbyggets SHA-256.
 
-`data/` innehåller privat spelmedia och extraktion. `build/` innehåller bland annat lokalt genererad C-kod, omlokaliserade PE-avbilder och körfilen. Båda katalogerna ignoreras av Git. EutherPort-installern ska innehålla verktyg, recept och egen runtime. Spelaren tillför originalkoden och resurserna med sin skiva.
+`data/` innehåller privat spelmedia och extraktion. `build/` innehåller bland annat lokalt genererad C-kod, omlokaliserade PE-avbilder och körfilen. Båda katalogerna ignoreras av Git. EutherPort-installern innehåller verktyg, recept och egen runtime. Spelaren tillför originalkoden och resurserna med sin skiva.
 
 Lyftaren, den rena Python-avkodaren och CPU-hjälpfunktionerna utgår från NichlasEks `Dungeon_Keeper2_2_PS4`, revision `280b7328540e79b2d473397155ace27e071029a2`. DirectDraw-, OpenGL- och ljudkoden har anpassats från NichlasEks Messiah-PS4. Atlantis-profilen använder namngivna PE-exporter och egna basadresser för modulerna. Se [EXPERIMENT.md](EXPERIMENT.md) för mätvärden och aktuell körgräns.
 
@@ -55,12 +65,12 @@ cmake -S . -B build/ps4 -G Ninja -DCMAKE_TOOLCHAIN_FILE=ps4/toolchain.cmake \
     -DCMAKE_BUILD_TYPE=Release -DCMAKE_C_FLAGS_RELEASE='-O1 -DNDEBUG'
 cmake --build build/ps4 -j4
 python3 ps4/package.py build/ps4
-ps4/unpack-shad.sh build/ps4/Atlantis-JVP-PS4-0.10-local.pkg build/ps4/shad-010-local
+ps4/unpack-shad.sh build/ps4/Atlantis-JVP-PS4-0.12-local.pkg build/ps4/shad-012-local
 python3 ps4/shad_profile.py
-shadps4 -g "$PWD/build/ps4/shad-010-local/uroot/eboot.bin"
+shadps4 -g "$PWD/build/ps4/shad-012-local/uroot/eboot.bin"
 ```
 
-För ett litet testpaket med externa resurser, kör `python3 ps4/package.py build/ps4 --external-data`. Kopiera `build/ps4/AtlantisJVP-assets-v1/` till `/data/AtlantisJVP-assets-v1/` på konsolen och installera `build/ps4/Atlantis-JVP-PS4-0.10-slim.pkg`. Koduppdateringar kan sedan återanvända den katalogen. Sparfiler och konfiguration ligger i `/data/AtlantisJVP/`. Aktuella mätningar och nästa hårdvaruprov finns i [handoffen till Neon](HANDOFF-NEON.md).
+För ett litet testpaket med externa resurser, kör `python3 ps4/package.py build/ps4 --external-data`. Kopiera `build/ps4/AtlantisJVP-assets-v1/` till `/data/AtlantisJVP-assets-v1/` på konsolen och installera `build/ps4/Atlantis-JVP-PS4-0.12-slim.pkg`. Koduppdateringar kan sedan återanvända den katalogen. Sparfiler och konfiguration ligger i `/data/AtlantisJVP/`. Aktuella mätningar och nästa hårdvaruprov finns i [handoffen till Neon](HANDOFF-NEON.md).
 
 OpenOrbis kan väljas med `OO_PS4_TOOLCHAIN` och Pacbrew med CMake-variabeln `PACBREW`. Profilinstallationen väljer spelspecifika layouter i shadPS4 och lägger till Atlantis som `ATJV02001`. Den sparar en säkerhetskopia av tidigare inställningar vid ändring. Starta om emulatorn för att läsa valet. Med en separat shadPS4-användarkatalog kan du ange den som argument till `ps4/shad_profile.py`.
 
